@@ -24,6 +24,8 @@ export const FRAME_SHOW_OVERFLOW = 'WIDTHWISE_SHOW_OVERFLOW' as const;
 export const FRAME_BREAKPOINTS = 'WIDTHWISE_BREAKPOINTS' as const;
 export const FRAME_MEASURE = 'WIDTHWISE_MEASURE' as const;
 export const FRAME_MEASURED = 'WIDTHWISE_MEASURED' as const;
+export const FRAME_CAPTURE = 'WIDTHWISE_CAPTURE' as const;
+export const FRAME_CAPTURED = 'WIDTHWISE_CAPTURED' as const;
 
 /** Per-device settings a frame needs; sent with INIT and on every change. */
 export interface FrameSettings {
@@ -102,6 +104,27 @@ export interface FrameMeasuredMessage extends SweepMeasurement {
   requestId: number;
 }
 
+/**
+ * viewer → frame: steps of a full-page screenshot. `y` is the scroll position,
+ * or for 'start' the tallest page that fits in one image.
+ */
+export interface FrameCaptureMessage {
+  type: typeof FRAME_CAPTURE;
+  requestId: number;
+  step: 'start' | 'scroll' | 'end';
+  y: number;
+  isFirst: boolean;
+  isLast: boolean;
+}
+
+/** frame → viewer: page height after 'start', scroll position after 'scroll'. */
+export interface FrameCapturedMessage {
+  type: typeof FRAME_CAPTURED;
+  deviceId: string;
+  requestId: number;
+  y: number;
+}
+
 /** viewer → frame: scroll to an element from the last overflow results. */
 export interface FrameShowOverflowMessage {
   type: typeof FRAME_SHOW_OVERFLOW;
@@ -115,14 +138,16 @@ export type FrameSyncMessage =
   | FrameNavMessage
   | FrameOverflowMessage
   | FrameBreakpointsMessage
-  | FrameMeasuredMessage;
+  | FrameMeasuredMessage
+  | FrameCapturedMessage;
 /** Messages flowing viewer → frame. */
 export type ViewerSyncMessage =
   | FrameInitMessage
   | FrameApplyScrollMessage
   | ViewerConfigMessage
   | FrameShowOverflowMessage
-  | FrameMeasureMessage;
+  | FrameMeasureMessage
+  | FrameCaptureMessage;
 
 function hasFrameSettings(message: Record<string, unknown>): boolean {
   return (
@@ -164,6 +189,13 @@ export function isFrameSyncMessage(value: unknown): value is FrameSyncMessage {
         typeof message.cause === 'string' &&
         message.cause.length <= MAX_LABEL_LENGTH
       );
+    case FRAME_CAPTURED:
+      return (
+        typeof message.deviceId === 'string' &&
+        Number.isInteger(message.requestId) &&
+        Number.isFinite(message.y) &&
+        (message.y as number) >= 0
+      );
     default:
       return false;
   }
@@ -183,6 +215,14 @@ export function isViewerSyncMessage(value: unknown): value is ViewerSyncMessage 
       return Number.isInteger(message.index);
     case FRAME_MEASURE:
       return Number.isInteger(message.requestId) && Number.isInteger(message.width);
+    case FRAME_CAPTURE:
+      return (
+        Number.isInteger(message.requestId) &&
+        (message.step === 'start' || message.step === 'scroll' || message.step === 'end') &&
+        Number.isFinite(message.y) &&
+        typeof message.isFirst === 'boolean' &&
+        typeof message.isLast === 'boolean'
+      );
     default:
       return false;
   }

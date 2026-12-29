@@ -1,5 +1,5 @@
 import type { DevicePreset } from '../types/device';
-import { mostUsed, type Breakpoint } from '../utils/breakpoints';
+import { groupAdjacent, mostUsed, type Breakpoint } from '../utils/breakpoints';
 import { SWEEP_MAX_WIDTH, SWEEP_MIN_WIDTH, type OverflowRange } from '../utils/sweep';
 import { el } from './dom';
 
@@ -56,7 +56,7 @@ export function createBreakpointBar(callbacks: BreakpointBarCallbacks): Breakpoi
   pickerLabel.append(picker);
   const status = el('p', 'shrink-0 text-zinc-500 dark:text-zinc-400');
   status.setAttribute('role', 'status');
-  const pairs = el('div', 'flex min-w-0 items-center gap-2 overflow-x-auto py-1');
+  const pairs = el('div', 'flex h-full min-w-0 items-center gap-2 overflow-x-auto [scrollbar-width:thin]');
   const resetBtn = el('button', 'btn ml-auto', 'Reset width');
   resetBtn.type = 'button';
   resetBtn.addEventListener('click', () => callbacks.onReset(picker.value));
@@ -95,15 +95,16 @@ export function createBreakpointBar(callbacks: BreakpointBarCallbacks): Breakpoi
     pairsKey = key;
     widthButtons.length = 0;
     pairs.replaceChildren(
-      ...breakpoints.map(({ width, count }) => {
+      ...groupAdjacent(breakpoints).map((group) => {
         const pair = el(
           'div',
           'flex shrink-0 divide-x divide-zinc-300 overflow-hidden rounded-sm border border-zinc-300 dark:divide-zinc-700 dark:border-zinc-700',
         );
-        const uses = `${count} media ${count === 1 ? 'query' : 'queries'}`;
+        const uses = (count: number) => `${count} media ${count === 1 ? 'query' : 'queries'}`;
+        const [first] = group;
+        if (first) pair.append(widthButton(first.width - 1, `just before the layout changes (${uses(first.count)})`));
         pair.append(
-          widthButton(width - 1, `just before the layout changes (${uses})`),
-          widthButton(width, `just after the layout changes (${uses})`),
+          ...group.map(({ width, count }) => widthButton(width, `just after the layout changes (${uses(count)})`)),
         );
         return pair;
       }),

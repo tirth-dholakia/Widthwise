@@ -8,7 +8,7 @@ See any webpage at **mobile, tablet and desktop sizes side by side** in one Chro
 - **Find sideways scrolling:** the elements that cause it are outlined and listed.
 - **Jump to breakpoints:** the page's own breakpoints are listed; one click shows the layout just before or after each.
 - **Sweep every width:** find the exact ranges where the page breaks, such as 611–742px, and what causes it.
-- **Capture:** save or copy a PNG of one device or the whole canvas.
+- **Capture:** save or copy a PNG of one device, its full page, or the whole canvas.
 - **Your own sizes:** add, rotate, resize, import and export devices.
 
 ## Install
@@ -87,6 +87,12 @@ Widthwise is not in the Chrome Web Store, so you build it yourself. You need [No
 - **Scrollbars follow the device.** Sweeping a desktop device also reports `100vw` elements, which are wider than the page once a scrollbar takes space; phones and tablets do not.
 - It stops if the page reloads itself, and screenshots wait until it is done.
 
+### Full-page screenshots
+- **The page button on each device** saves everything from top to bottom at 100% zoom, whatever the window size or zoom level; **Shift+Click** copies it instead. **Esc** stops.
+- The page fills the window while it is photographed. It is first scrolled through once, so lazy images load.
+- **No repeated headers.** Sticky elements stay where they belong in the page. Fixed ones appear once: at the top if they sit in the upper half of the screen, otherwise at the bottom. Overflow outlines are left out.
+- **Limits.** Images end at 16,384 pixels, so very long pages are cut off with a warning. Pages that scroll inside an element instead of the window are captured as one screen.
+
 ## Development
 
 Manifest V3 extension built with [WXT](https://wxt.dev), vanilla TypeScript (strict) and Tailwind CSS v4.
@@ -114,6 +120,7 @@ npm run compile    # wxt prepare + tsc --noEmit
 | `src/utils/overflow.ts` | Overflow measurements, labels, summaries, result validation (pure) |
 | `src/utils/breakpoints.ts` | Media query parsing, breakpoint collection and merging, fetch policy (pure) |
 | `src/utils/sweep.ts` | Width sweep: sampling, edge search, overflow ranges (pure) |
+| `src/frame/page-capture.ts` | Full-page screenshots inside device frames: lazy loading, scrolling, floating elements |
 | `src/frame/breakpoint-scanner.ts` | Reads stylesheets inside device frames, rescans when they change |
 | `src/frame/overflow-finder.ts` | Overflow finder inside device frames: DOM scan, outlines, rescans |
 | `src/utils/screenshot.ts` | Crop rect math, canvas tile planning, screenshot filenames (pure) |
@@ -135,11 +142,13 @@ frame → viewer: WIDTHWISE_READY {url}          WIDTHWISE_SCROLL {deviceId, rat
                 WIDTHWISE_OVERFLOW {deviceId, pagePx, total, items: [{label, px}]}
                 WIDTHWISE_BREAKPOINTS {deviceId, breakpoints: [{width, count}], blockedSheets}
                 WIDTHWISE_MEASURED {deviceId, requestId, pagePx, cause}
+                WIDTHWISE_CAPTURED {deviceId, requestId, y}
 viewer → frame: WIDTHWISE_INIT {deviceId, ...settings}
                 WIDTHWISE_APPLY_SCROLL {ratioX, ratioY}
                 WIDTHWISE_CONFIG {...settings}
                 WIDTHWISE_SHOW_OVERFLOW {index}
                 WIDTHWISE_MEASURE {requestId, width}
+                WIDTHWISE_CAPTURE {requestId, step, y, isFirst, isLast}
 settings = {syncScroll, syncNav, findOverflow, overlayScrollbars, findBreakpoints}
 ```
 

@@ -127,6 +127,15 @@ describe('isFrameSyncMessage', () => {
     expect(isViewerSyncMessage({ type: 'WIDTHWISE_MEASURE', requestId: 1 })).toBe(false);
   });
 
+  it('validates full-page capture messages', () => {
+    const captured = { type: 'WIDTHWISE_CAPTURED', deviceId: 'd1', requestId: 1, y: 0 };
+    expect(isFrameSyncMessage(captured)).toBe(true);
+    expect(isFrameSyncMessage({ ...captured, y: -1 })).toBe(false);
+    const step = { type: 'WIDTHWISE_CAPTURE', requestId: 1, step: 'scroll', y: 0, isFirst: true, isLast: false };
+    expect(isViewerSyncMessage(step)).toBe(true);
+    expect(isViewerSyncMessage({ ...step, step: 'other' })).toBe(false);
+  });
+
   it('validates overflow results', () => {
     const message = { type: 'WIDTHWISE_OVERFLOW', deviceId: 'd1', pagePx: 9, total: 1, items: [{ label: 'a', px: 9 }] };
     expect(isFrameSyncMessage(message)).toBe(true);

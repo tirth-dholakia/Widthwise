@@ -5,8 +5,8 @@ import { createBreakpointBar, type BreakpointBar, type SweepState } from '../../
 import { createDeviceCard, type DeviceCard, type DeviceCardHandlers } from '../../src/ui/device-card';
 import { el } from '../../src/ui/dom';
 import { createTopbar, type Topbar } from '../../src/ui/topbar';
-import { captureDeviceFrame, captureFullCanvas, downloadBlob, type ScreenshotOutputMode } from '../../src/ui/capture';
-import { showToast, type ToastHandle } from '../../src/ui/toast';
+import { captureDeviceFrame, captureFullCanvas, captureFullPage, downloadBlob, type ScreenshotOutputMode } from '../../src/ui/capture';
+import { setToastsVisible, showToast, type ToastHandle } from '../../src/ui/toast';
 import { clearSheetCache, loadSheetBreakpoints } from '../../src/ui/remote-sheets';
 import { openPresetsDialog } from '../../src/ui/presets-dialog';
 import { openShortcutsHelp } from '../../src/ui/help-dialog';
@@ -27,6 +27,8 @@ import {
   takeAutoNavSlot,
   FRAME_APPLY_SCROLL,
   FRAME_BREAKPOINTS,
+  FRAME_CAPTURE,
+  FRAME_CAPTURED,
   FRAME_CONFIG,
   FRAME_INIT,
   FRAME_MEASURE,
@@ -36,6 +38,8 @@ import {
   FRAME_READY,
   FRAME_SCROLL,
   FRAME_SHOW_OVERFLOW,
+  type FrameCapturedMessage,
+  type FrameMeasuredMessage,
   type FrameSettings,
 } from '../../src/utils/sync';
 import { normalizeUrl, parseUrlInput } from '../../src/utils/url';
@@ -46,13 +50,17 @@ const CARD_CHROME_PX = 26;
 const CANVAS_PADDING_PX = 32;
 const CARD_GAP_PX = 16;
 /** Card width at which its header controls (which do not scale) stop shrinking. */
-const CARD_MIN_WIDTH_PX = 426;
+const CARD_MIN_WIDTH_PX = 458;
 const MEASURE_TIMEOUT_MS = 5000;
+/** Scrolling through a long page to load its images takes a while. */
+const CAPTURE_STEP_TIMEOUT_MS = 30_000;
 
 const LAYOUT_CLASSES: Record<LayoutMode, string> = {
   row: 'flex flex-nowrap items-start gap-4',
   wrap: 'flex flex-wrap items-start gap-4',
 };
+
+type FrameReply = FrameMeasuredMessage | FrameCapturedMessage;
 
 let devices: DevicePreset[] = [];
 let settings: ViewerSettings = { ...DEFAULT_SETTINGS };
@@ -68,8 +76,9 @@ const breakpointResults = new Map<string, { breakpoints: Breakpoint[]; unreadabl
 const widthsBeforeJump = new Map<string, number>();
 let sweepState: SweepState = { kind: 'idle' };
 let activeSweep: { deviceId: string; startWidth: number; controller: AbortController } | null = null;
-/** The measurement the running sweep is waiting for. */
-let pendingMeasure: { requestId: number; resolve(result: SweepMeasurement): void } | null = null;
+let activePageCapture: { deviceId: string; controller: AbortController } | null = null;
+/** Questions to frames that are still unanswered, by request id. */
+const pendingReplies = new Map<number, (message: FrameReply) => void>();
 let lastRequestId = 0;
 let topbar: Topbar | null = null;
 let breakpointBar: BreakpointBar | null = null;
@@ -151,6 +160,10 @@ function cardHandlers(device: DevicePreset): DeviceCardHandlers {
     },
     onRevealOverflow(index) {
       card()?.postMessage({ type: FRAME_SHOW_OVERFLOW, index });
+    },
+    onFullPageScreenshot(copyToClipboard) {
+      const current = cards.get(device.id);
+      if (current) void capturePage(current, device, copyToClipboard ? 'clipboard' : 'download');
     },
     onRemove() {
       clearSweep(device.id);
@@ -276,7 +289,6 @@ function stopSweep(deviceId?: string): void {
   if (!activeSweep || (deviceId !== undefined && deviceId !== activeSweep.deviceId)) return;
   const { controller, deviceId: sweptId, startWidth } = activeSweep;
   activeSweep = null;
-  pendingMeasure = null;
   controller.abort();
   setTemporaryWidth(sweptId, startWidth);
   // Resizing moved the page; return it to where the other devices are.
@@ -292,24 +304,38 @@ function clearSweep(deviceId?: string): void {
   }
 }
 
-function measureWidth(deviceId: string, width: number, signal: AbortSignal): Promise<SweepMeasurement> {
-  return new Promise((resolve, reject) => {
-    const requestId = ++lastRequestId;
-    const timer = setTimeout(() => reject(new Error('the page stopped responding')), MEASURE_TIMEOUT_MS);
-    signal.addEventListener('abort', () => {
+/** Post a message to a device's frame and wait for the reply with the same request id. */
+function askFrame<T extends FrameReply['type']>(
+  deviceId: string,
+  replyType: T,
+  message: object,
+  timeoutMs: number,
+  signal: AbortSignal,
+): Promise<Extract<FrameReply, { type: T }>> {
+  const requestId = ++lastRequestId;
+  return new Promise<Extract<FrameReply, { type: T }>>((resolve, reject) => {
+    signal.throwIfAborted();
+    const timer = setTimeout(() => finish(() => reject(new Error('the page stopped responding'))), timeoutMs);
+    const onAbort = (): void => finish(() => reject(signal.reason as Error));
+    function finish(settle: () => void): void {
       clearTimeout(timer);
-      reject(signal.reason as Error);
+      signal.removeEventListener('abort', onAbort);
+      pendingReplies.delete(requestId);
+      settle();
+    }
+    signal.addEventListener('abort', onAbort);
+    pendingReplies.set(requestId, (reply) => {
+      if (reply.type === replyType && reply.deviceId === deviceId) {
+        finish(() => resolve(reply as Extract<FrameReply, { type: T }>));
+      }
     });
-    pendingMeasure = {
-      requestId,
-      resolve(result) {
-        clearTimeout(timer);
-        resolve(result);
-      },
-    };
-    setTemporaryWidth(deviceId, width);
-    cards.get(deviceId)?.postMessage({ type: FRAME_MEASURE, requestId, width });
+    cards.get(deviceId)?.postMessage({ ...message, requestId });
   });
+}
+
+function measureWidth(deviceId: string, width: number, signal: AbortSignal): Promise<SweepMeasurement> {
+  setTemporaryWidth(deviceId, width);
+  return askFrame(deviceId, FRAME_MEASURED, { type: FRAME_MEASURE, width }, MEASURE_TIMEOUT_MS, signal);
 }
 
 /** Breakpoints make a sweep more precise; right after opening the bar they need a moment. */
@@ -466,6 +492,9 @@ function onFrameMessage(event: MessageEvent): void {
       breakpointResults.delete(entry.device.id);
       if (activeSweep?.deviceId === entry.device.id) showToast('Sweep stopped: the page reloaded itself', 5000);
       clearSweep(entry.device.id);
+      if (activePageCapture?.deviceId === entry.device.id) {
+        activePageCapture.controller.abort(new Error('the page reloaded itself'));
+      }
       const viewerInitiated = entry.card.noteLoaded(normalized, performance.now());
       if (settings.syncNav) {
         if (viewerInitiated) adoptSettledUrl();
@@ -508,16 +537,15 @@ function onFrameMessage(event: MessageEvent): void {
       void showBreakpoints(entry.device.id, data.breakpoints, data.blockedSheets);
       return;
     }
-    case FRAME_MEASURED: {
-      const entry = findCardEntry(data.deviceId);
-      if (!entry || !entry.card.hasSource(event.source) || activeSweep?.deviceId !== data.deviceId) return;
-      if (pendingMeasure?.requestId !== data.requestId) return;
-      pendingMeasure.resolve({ pagePx: data.pagePx, cause: data.cause });
+    case FRAME_MEASURED:
+    case FRAME_CAPTURED: {
+      if (findCardEntry(data.deviceId)?.card.hasSource(event.source)) pendingReplies.get(data.requestId)?.(data);
       return;
     }
     case FRAME_SCROLL: {
-      // Resizing during a sweep moves the page; that is not the user scrolling.
-      if (!settings.syncScroll || activeSweep?.deviceId === data.deviceId) return;
+      // Sweeps and full-page captures move the page; that is not the user scrolling.
+      if (!settings.syncScroll) return;
+      if (activeSweep?.deviceId === data.deviceId || activePageCapture?.deviceId === data.deviceId) return;
       const entry = findCardEntry(data.deviceId);
       if (!entry || !entry.card.hasSource(event.source)) return;
       lastScrollRatios = { ratioX: data.ratioX, ratioY: data.ratioY };
@@ -683,6 +711,49 @@ async function captureDevice(card: DeviceCard, device: DevicePreset, mode: Scree
   }
 }
 
+async function capturePage(card: DeviceCard, device: DevicePreset, mode: ScreenshotOutputMode): Promise<void> {
+  if (capturing || !canvas || isSweeping()) return;
+  if (!currentUrl || card.isLoading()) {
+    showToast(currentUrl ? 'Wait for the page to finish loading' : 'Load a page first', 4000);
+    return;
+  }
+  capturing = true;
+  updateCaptureUi();
+  const controller = new AbortController();
+  const { signal } = controller;
+  activePageCapture = { deviceId: device.id, controller };
+  const toast: ToastHandle = showToast('Loading the whole page… Esc stops.');
+  const ask = (step: 'start' | 'scroll', y: number, isFirst: boolean, isLast: boolean) =>
+    askFrame(device.id, FRAME_CAPTURED, { type: FRAME_CAPTURE, step, y, isFirst, isLast }, CAPTURE_STEP_TIMEOUT_MS, signal);
+  try {
+    const { filename, cutOffAt } = await captureFullPage({
+      openStage: () => card.openCaptureStage(),
+      start: async (maxHeight) => (await ask('start', maxHeight, true, false)).y,
+      scrollTo: async (y, isFirst, isLast) => (await ask('scroll', y, isFirst, isLast)).y,
+      signal,
+      url: currentUrl,
+      deviceName: device.name,
+      width: device.width,
+      height: device.height,
+      mode,
+      onProgress: (message) => toast.setMessage(message),
+      onSuspendFeedback: () => setToastsVisible(false),
+      onResumeFeedback: () => setToastsVisible(true),
+    });
+    const done = mode === 'clipboard' ? `Copied full page of ${device.name} to clipboard` : `Saved ${filename}`;
+    if (cutOffAt === null) showToast(done, 4000);
+    else showToast(`${done}. The page is too long for one image, so it ends at ${cutOffAt}px.`, 8000);
+  } catch (error) {
+    showToast(`Capture stopped: ${errorMessage(error)}`, 6000);
+  } finally {
+    toast.close();
+    card.postMessage({ type: FRAME_CAPTURE, step: 'end', requestId: ++lastRequestId, y: 0, isFirst: false, isLast: false });
+    activePageCapture = null;
+    capturing = false;
+    updateCaptureUi();
+  }
+}
+
 async function captureCanvas(mode: ScreenshotOutputMode): Promise<void> {
   if (capturing || !canvas || isSweeping()) return;
   capturing = true;
@@ -800,6 +871,11 @@ function showHelp(): void {
 }
 
 function onKeydown(event: KeyboardEvent): void {
+  if (event.key === 'Escape' && activePageCapture) {
+    event.preventDefault();
+    activePageCapture.controller.abort(new Error('cancelled'));
+    return;
+  }
   if (capturing || addDialogOpen || presetsDialogOpen || helpDialogOpen) return;
   const match = matchShortcut(event, document.activeElement);
   if (!match) return;

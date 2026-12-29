@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   collectBreakpoints,
+  groupAdjacent,
   isBreakpointReport,
   mayFetchSheet,
   mostUsed,
@@ -84,6 +85,11 @@ describe('merging', () => {
   it('sums sheets, but does not double count devices', () => {
     expect(sumBreakpoints([a, b])).toEqual([{ width: 400, count: 1 }, { width: 600, count: 7 }]);
     expect(unionBreakpoints([a, b])).toEqual([{ width: 400, count: 1 }, { width: 600, count: 5 }]);
+  });
+
+  it('groups breakpoints one pixel apart', () => {
+    const list = [600, 601, 602, 640, 900, 901].map((width) => ({ width, count: 1 }));
+    expect(groupAdjacent(list).map((group) => group.map(({ width }) => width))).toEqual([[600, 601, 602], [640], [900, 901]]);
   });
 
   it('keeps the most used ones in width order', () => {

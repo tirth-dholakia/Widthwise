@@ -12,6 +12,11 @@ function ensureContainer(): HTMLElement {
   return host;
 }
 
+/** Hide or show all toasts at once, to keep every one out of captured pixels. */
+export function setToastsVisible(visible: boolean): void {
+  container?.classList.toggle('invisible', !visible);
+}
+
 export interface ToastHandle {
   setMessage(message: string): void;
   /** Toggle without removing — used to keep feedback out of captured pixels. */

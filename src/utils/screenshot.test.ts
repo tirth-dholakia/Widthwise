@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  intersectRects, buildScreenshotFilename, computeCropRect, planCanvasTiles } from './screenshot';
+  intersectRects,
+  planPageTiles, buildScreenshotFilename, computeCropRect, planCanvasTiles } from './screenshot';
 
 describe('computeCropRect', () => {
   const viewport = { width: 1000, height: 800 };
@@ -224,5 +225,33 @@ describe('intersectRects', () => {
   it('is empty when the rects do not touch', () => {
     const empty = intersectRects({ x: 0, y: -900, width: 390, height: 844 }, canvas);
     expect(empty.height).toBe(0);
+  });
+});
+
+describe('planPageTiles', () => {
+  const phone = { width: 390, height: 844 };
+
+  it('covers every pixel of the page exactly once', () => {
+    for (const window of [{ width: 1484, height: 764 }, { width: 300, height: 500 }, { width: 2000, height: 2000 }]) {
+      for (const pageHeight of [844, 900, 1688, 5000]) {
+        const tiles = planPageTiles({ pageHeight, device: phone, window });
+        const area = tiles.reduce((sum, { width, height }) => sum + width * height, 0);
+        expect(area).toBe(phone.width * pageHeight);
+        for (const { scrollY, panX, panY, width, height } of tiles) {
+          expect(scrollY).toBeLessThanOrEqual(pageHeight - phone.height);
+          expect(panX + width).toBeLessThanOrEqual(phone.width);
+          expect(panY + height).toBeLessThanOrEqual(phone.height);
+          expect(width).toBeLessThanOrEqual(window.width);
+          expect(height).toBeLessThanOrEqual(window.height);
+        }
+      }
+    }
+  });
+
+  it('names full-page files after the device', () => {
+    const now = new Date(2026, 10, 30, 9, 5, 3);
+    expect(
+      buildScreenshotFilename({ url: 'https://example.com/', scope: 'page', deviceName: 'My Phone', width: 390, now }),
+    ).toBe('widthwise-example.com-my-phone-390w-full-page-20261130-090503.png');
   });
 });

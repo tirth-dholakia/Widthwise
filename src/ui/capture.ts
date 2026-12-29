@@ -21,6 +21,7 @@ import {
   computeCropRect,
   intersectRects,
   planCanvasTiles,
+  planPageTiles,
   type CropRect,
   type Rect,
   type Size,
@@ -30,7 +31,7 @@ import {
 export const MIN_CAPTURE_INTERVAL_MS = 550;
 
 /** Chrome caps canvas dimensions; refuse to build anything larger. */
-const MAX_STITCHED_EDGE_PX = 16384;
+export const MAX_STITCHED_EDGE_PX = 16384;
 
 export interface CaptureFeedbackHooks {
   onProgress?(message: string): void;
@@ -81,6 +82,21 @@ function windowViewport(): Size {
 function canvasClientRect(canvasEl: HTMLElement): Rect {
   const { x, y } = canvasEl.getBoundingClientRect();
   return { x, y, width: canvasEl.clientWidth, height: canvasEl.clientHeight };
+}
+
+let lastCaptureAt = Number.NEGATIVE_INFINITY;
+
+/** One capture of the visible tab: within Chrome's quota, without our own toasts in it. */
+async function captureTab(hooks: CaptureFeedbackHooks): Promise<HTMLImageElement> {
+  const elapsed = performance.now() - lastCaptureAt;
+  if (elapsed < MIN_CAPTURE_INTERVAL_MS) await delay(MIN_CAPTURE_INTERVAL_MS - elapsed);
+  hooks.onSuspendFeedback?.();
+  try {
+    return await decodeImage(await requestCaptureDataUrl());
+  } finally {
+    lastCaptureAt = performance.now();
+    hooks.onResumeFeedback?.();
+  }
 }
 
 function canvasToBlob(canvas: HTMLCanvasElement): Promise<Blob> {
@@ -188,16 +204,7 @@ export async function captureDeviceFrame(options: CaptureDeviceOptions): Promise
     clipElement.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
     await waitForPaint();
 
-    // Keep UI feedback (toasts) out of the captured pixels.
-    options.onSuspendFeedback?.();
-    let dataUrl: string;
-    try {
-      dataUrl = await requestCaptureDataUrl();
-    } finally {
-      options.onResumeFeedback?.();
-    }
-
-    const image = await decodeImage(dataUrl);
+    const image = await captureTab(options);
     // A tall device can be scrolled partly under the topbar; keep only the part
     // that is really visible inside the canvas.
     const rect = intersectRects(clipElement.getBoundingClientRect(), canvasClientRect(canvasEl));
@@ -225,6 +232,94 @@ export async function captureDeviceFrame(options: CaptureDeviceOptions): Promise
     });
     await finishCapture(blob, filename, options.mode);
     return filename;
+  });
+}
+
+// ── Full-page capture ───────────────────────────────────────────────────────
+
+/** Fills the window with one device frame, so any part of it can be photographed. */
+export interface CaptureStage {
+  /** Put this point of the device viewport in the window's top-left corner. */
+  pan(x: number, y: number): void;
+  end(): void;
+}
+
+export interface CapturePageOptions extends CaptureFeedbackHooks {
+  openStage(): CaptureStage;
+  /** Prepare the page; resolves with its height, at most `maxHeight`. */
+  start(maxHeight: number): Promise<number>;
+  /** Resolves with the scroll position reached. */
+  scrollTo(y: number, isFirst: boolean, isLast: boolean): Promise<number>;
+  signal: AbortSignal;
+  url: string;
+  deviceName: string;
+  width: number;
+  height: number;
+  mode: ScreenshotOutputMode;
+}
+
+/** Capture a device's whole page, at 100% zoom. `cutOffAt` is set when the page was too long for one image. */
+export async function captureFullPage(options: CapturePageOptions): Promise<{ filename: string; cutOffAt: number | null }> {
+  return runExclusive(async () => {
+    const { signal, width, height } = options;
+    const dpr = window.devicePixelRatio > 0 ? window.devicePixelRatio : 1;
+    const maxHeight = Math.floor(MAX_STITCHED_EDGE_PX / dpr);
+    const stage = options.openStage();
+    const stitched = document.createElement('canvas');
+    let cutOffAt: number | null = null;
+    try {
+      const pageHeight = await options.start(maxHeight);
+      signal.throwIfAborted();
+      if (pageHeight >= maxHeight) cutOffAt = maxHeight;
+      stitched.width = Math.round(width * dpr);
+      stitched.height = Math.round(pageHeight * dpr);
+      const context = stitched.getContext('2d');
+      if (!context) throw new Error('Offscreen canvas 2D context is unavailable.');
+
+      const tiles = planPageTiles({ pageHeight, device: { width, height }, window: windowViewport() });
+      const lastScrollY = tiles.at(-1)?.scrollY ?? 0;
+      let requestedY = -1;
+      let scrollY = 0;
+      for (const [index, tile] of tiles.entries()) {
+        options.onProgress?.(`Capturing page, ${index + 1} of ${tiles.length}. Esc stops.`);
+        if (tile.scrollY !== requestedY) {
+          requestedY = tile.scrollY;
+          scrollY = await options.scrollTo(requestedY, requestedY === 0, requestedY === lastScrollY);
+        }
+        stage.pan(tile.panX, tile.panY);
+        await waitForPaint();
+        const image = await captureTab(options);
+        signal.throwIfAborted();
+        const crop = computeCropRect({ x: 0, y: 0, width: tile.width, height: tile.height }, windowViewport(), dpr, {
+          width: image.naturalWidth,
+          height: image.naturalHeight,
+        });
+        if (!crop) throw new Error('The page is not visible on screen.');
+        context.drawImage(
+          image,
+          crop.x,
+          crop.y,
+          crop.width,
+          crop.height,
+          Math.round(tile.panX * dpr),
+          Math.round((scrollY + tile.panY) * dpr),
+          crop.width,
+          crop.height,
+        );
+      }
+    } finally {
+      stage.end();
+    }
+    const blob = await canvasToBlob(stitched);
+    const filename = buildScreenshotFilename({
+      url: options.url,
+      scope: 'page',
+      deviceName: options.deviceName,
+      width,
+      now: new Date(),
+    });
+    await finishCapture(blob, filename, options.mode);
+    return { filename, cutOffAt };
   });
 }
 
@@ -279,29 +374,13 @@ export async function captureFullCanvas(options: CaptureCanvasOptions): Promise<
 
     try {
       options.onProgress?.('Preparing canvas capture…');
-      let lastCaptureAt = 0;
       for (const [index, tile] of plan.tiles.entries()) {
         canvasEl.scrollLeft = tile.scrollX;
         canvasEl.scrollTop = tile.scrollY;
         await waitForPaint();
 
-        // Quota safety: never issue captureVisibleTab more than ~2×/second.
-        const elapsed = performance.now() - lastCaptureAt;
-        if (lastCaptureAt > 0 && elapsed < MIN_CAPTURE_INTERVAL_MS) {
-          await delay(MIN_CAPTURE_INTERVAL_MS - elapsed);
-        }
-
         options.onProgress?.(`Capturing tile ${index + 1} of ${plan.tiles.length}…`);
-        options.onSuspendFeedback?.();
-        let dataUrl: string;
-        try {
-          dataUrl = await requestCaptureDataUrl();
-        } finally {
-          options.onResumeFeedback?.();
-        }
-        lastCaptureAt = performance.now();
-
-        const image = await decodeImage(dataUrl);
+        const image = await captureTab(options);
         const crop = computeCropRect(cropRect, windowViewport(), dpr, {
           width: image.naturalWidth,
           height: image.naturalHeight,

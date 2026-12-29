@@ -19,6 +19,11 @@ const OWN_GLYPHS = {
     markup:
       '<path fill-rule="evenodd" d="M2 7h20v10H2V7Zm2 2v6h16V9h-2v3h-1.5V9h-3.75v4h-1.5V9H7.5v3H6V9H4Z"/>',
   },
+  /** A page with an arrow running down it. */
+  full_page: {
+    viewBox: '0 0 24 24',
+    markup: '<path fill-rule="evenodd" d="M5 2h14v20H5V2Zm2 2v16h10V4H7Zm4 2h2v7h2.5L12 17.5 8.5 13H11V6Z"/>',
+  },
 } satisfies Record<string, IconGlyph>;
 
 export type IconName = MaterialIconName | keyof typeof OWN_GLYPHS;

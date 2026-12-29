@@ -2,6 +2,7 @@ import type { DeviceCategory, DevicePreset } from '../types/device';
 import type { OverflowResult } from '../utils/overflow';
 import { computeClipBox } from '../utils/scaling';
 import { isFragmentNavigation, isWithinSettleWindow } from '../utils/sync';
+import type { CaptureStage } from './capture';
 import { el } from './dom';
 import { createIcon, type IconName } from './icons';
 import { createOverflowPanel } from './overflow-panel';
@@ -29,6 +30,8 @@ export interface DeviceCardHandlers {
   onRotate(): void;
   onScreenshot(): void;
   onCopyScreenshot(): void;
+  /** copyToClipboard is true for Shift+Click. */
+  onFullPageScreenshot(copyToClipboard: boolean): void;
   onRemove(): void;
   /** Scroll this device to an element listed in its overflow results. */
   onRevealOverflow(index: number): void;
@@ -63,6 +66,8 @@ export interface DeviceCard {
   hasSource(source: MessageEventSource | null): boolean;
   /** The iframe clip container — the capture rect for per-device screenshots. */
   getClipElement(): HTMLElement;
+  /** Show this device's frame alone, unscaled, over the whole window. */
+  openCaptureStage(): CaptureStage;
   /** Enable/disable this card's screenshot control while a capture runs. */
   setCaptureBusy(busy: boolean): void;
   /** Show or hide the overflow results strip. */
@@ -147,7 +152,7 @@ export function createDeviceCard(
   widthInput.addEventListener('change', commitSize);
   heightInput.addEventListener('change', commitSize);
 
-  function iconButton(icon: IconName, title: string, onClick: () => void): HTMLButtonElement {
+  function iconButton(icon: IconName, title: string, onClick: (event: MouseEvent) => void): HTMLButtonElement {
     const button = el('button', 'icon-btn');
     button.type = 'button';
     button.title = title;
@@ -162,9 +167,14 @@ export function createDeviceCard(
   );
   const screenshotBtn = iconButton('photo_camera', 'Capture device PNG', () => handlers.onScreenshot());
   const copyBtn = iconButton('content_copy', 'Copy device PNG to clipboard', () => handlers.onCopyScreenshot());
+  const fullPageBtn = iconButton(
+    'full_page',
+    'Capture full page PNG — Shift+Click to copy to clipboard',
+    (event) => handlers.onFullPageScreenshot(event.shiftKey),
+  );
   const removeBtn = iconButton('close', 'Remove device', () => handlers.onRemove());
 
-  header.append(badge, nameInput, sizeWrap, rotateBtn, screenshotBtn, copyBtn, removeBtn);
+  header.append(badge, nameInput, sizeWrap, rotateBtn, screenshotBtn, copyBtn, fullPageBtn, removeBtn);
 
   // ── Scaled viewport ───────────────────────────────────────────────────────
   const overflowPanel = createOverflowPanel((index) => handlers.onRevealOverflow(index));
@@ -283,9 +293,31 @@ export function createDeviceCard(
     getClipElement() {
       return clip;
     },
+    openCaptureStage() {
+      // Restyled, never moved in the DOM: that would reload the page. The body
+      // keeps its size, so the canvas behind does not shift.
+      const { width, height } = body.getBoundingClientRect();
+      const before = [body, clip, frame].map((element) => [element, element.style.cssText] as const);
+      body.style.cssText += `;box-sizing:border-box;width:${width}px;height:${height}px`;
+      clip.style.cssText += ';position:fixed;inset:0;width:auto;height:auto;border:0;border-radius:0;z-index:40;background:#fff';
+      const pan = (x: number, y: number): void => {
+        frame.style.transform = `translate(${-x}px, ${-y}px)`;
+      };
+      // Until the first photo, shrink the device to fit: pages only load lazy
+      // content that is inside the browser window, not just inside the frame.
+      const fit = Math.min(1, window.innerWidth / frame.offsetWidth, window.innerHeight / frame.offsetHeight);
+      frame.style.transform = `scale(${fit})`;
+      return {
+        pan,
+        end() {
+          for (const [element, css] of before) element.style.cssText = css;
+        },
+      };
+    },
     setCaptureBusy(busy) {
       screenshotBtn.disabled = busy;
       copyBtn.disabled = busy;
+      fullPageBtn.disabled = busy;
     },
     setFindOverflow(active) {
       if (active && !findOverflow) overflowPanel.setResult(null);

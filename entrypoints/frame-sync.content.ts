@@ -1,9 +1,12 @@
 import { defineContentScript } from '#imports';
 import { createBreakpointScanner } from '../src/frame/breakpoint-scanner';
 import { createOverflowFinder, measureOverflow } from '../src/frame/overflow-finder';
+import { createPageCapture } from '../src/frame/page-capture';
 import {
   FRAME_APPLY_SCROLL,
   FRAME_BREAKPOINTS,
+  FRAME_CAPTURE,
+  FRAME_CAPTURED,
   FRAME_CONFIG,
   FRAME_INIT,
   FRAME_MEASURE,
@@ -18,6 +21,7 @@ import {
   isViewerSyncMessage,
   nextSuppressUntil,
   toScrollRatio,
+  type FrameCaptureMessage,
   type FrameSettings,
 } from '../src/utils/sync';
 
@@ -59,10 +63,10 @@ function getNavigationApi(): NavigationLike | null {
  *
  * frame → viewer: WIDTHWISE_READY, WIDTHWISE_SCROLL, WIDTHWISE_NAV,
  *                 WIDTHWISE_OVERFLOW, WIDTHWISE_BREAKPOINTS,
- *                 WIDTHWISE_MEASURED
+ *                 WIDTHWISE_MEASURED, WIDTHWISE_CAPTURED
  * viewer → frame: WIDTHWISE_INIT, WIDTHWISE_APPLY_SCROLL,
  *                 WIDTHWISE_CONFIG, WIDTHWISE_SHOW_OVERFLOW,
- *                 WIDTHWISE_MEASURE
+ *                 WIDTHWISE_MEASURE, WIDTHWISE_CAPTURE
  *
  * Every incoming message is authenticated: it must come from the top window
  * (the viewer) AND from the extension's own origin.
@@ -88,6 +92,7 @@ export default defineContentScript({
     let syncScroll = false;
     let syncNav = false;
     let overlayScrollbars = false;
+    let findOverflow = false;
     let suppressScrollUntil = 0;
     let listenersActive = false;
     let scrollFramePending = false;
@@ -106,6 +111,7 @@ export default defineContentScript({
       syncScroll = settings.syncScroll;
       syncNav = settings.syncNav;
       overlayScrollbars = settings.overlayScrollbars;
+      findOverflow = settings.findOverflow;
       if (settings.findOverflow) overflowFinder.enable(settings.overlayScrollbars);
       else overflowFinder.disable();
       if (settings.findBreakpoints) breakpointScanner.enable();
@@ -121,6 +127,19 @@ export default defineContentScript({
       await wait(RESIZE_SETTLE_MS);
       if (deviceId === null) return;
       postToTop({ type: FRAME_MEASURED, deviceId, requestId, ...measureOverflow(overlayScrollbars) });
+    }
+
+    const pageCapture = createPageCapture();
+
+    async function runCaptureStep({ step, requestId, y, isFirst, isLast }: FrameCaptureMessage): Promise<void> {
+      if (step === 'end') {
+        pageCapture.end();
+        if (findOverflow) overflowFinder.enable(overlayScrollbars);
+        return;
+      }
+      overflowFinder.disable(); // its outlines float over the page
+      const result = step === 'start' ? await pageCapture.start(y) : await pageCapture.scrollTo(y, isFirst, isLast);
+      if (deviceId !== null) postToTop({ type: FRAME_CAPTURED, deviceId, requestId, y: result });
     }
 
     function maxScrollX(): number {
@@ -262,6 +281,9 @@ export default defineContentScript({
           return;
         case FRAME_MEASURE:
           void measureAt(data.width, data.requestId);
+          return;
+        case FRAME_CAPTURE:
+          void runCaptureStep(data);
           return;
       }
     });

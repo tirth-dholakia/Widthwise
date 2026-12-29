@@ -145,7 +145,43 @@ export function planCanvasTiles(
   return { tiles, truncated: columns * rows > cap };
 }
 
-export type ScreenshotScope = 'device' | 'canvas';
+export interface PageTile {
+  /** Scroll position of the page for this photo. */
+  scrollY: number;
+  /** Part of the device viewport to photograph, CSS px. */
+  panX: number;
+  panY: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * Photos that cover a whole page, taken through a window that may be smaller
+ * than the device. The page scrolls as far as it can; what is left below the
+ * window at the end is reached by panning across the device viewport.
+ */
+export function planPageTiles(params: { pageHeight: number; device: Size; window: Size }): PageTile[] {
+  const { pageHeight, device, window } = params;
+  const stepX = Math.max(1, Math.min(device.width, Math.floor(window.width)));
+  const stepY = Math.max(1, Math.min(device.height, Math.floor(window.height)));
+  const maxScrollY = Math.max(0, pageHeight - device.height);
+  const tiles: PageTile[] = [];
+  for (let y = 0; y < pageHeight; y += stepY) {
+    const scrollY = Math.min(y, maxScrollY);
+    for (let x = 0; x < device.width; x += stepX) {
+      tiles.push({
+        scrollY,
+        panX: x,
+        panY: y - scrollY,
+        width: Math.min(stepX, device.width - x),
+        height: Math.min(stepY, pageHeight - y),
+      });
+    }
+  }
+  return tiles;
+}
+
+export type ScreenshotScope = 'device' | 'page' | 'canvas';
 
 export interface ScreenshotFilenameParams {
   url: string;
@@ -187,6 +223,7 @@ export function formatTimestamp(now: Date): string {
 /**
  * Filesystem-safe lowercase PNG filenames:
  * - device: `widthwise-<host>-<device-slug>-<W>x<H>-<YYYYMMDD-HHmmss>.png`
+ * - page: `widthwise-<host>-<device-slug>-<W>w-full-page-<YYYYMMDD-HHmmss>.png`
  * - canvas: `widthwise-<host>-canvas-<YYYYMMDD-HHmmss>.png`
  * Falls back to `blank` (no URL) / `device` (no usable name).
  */
@@ -198,6 +235,7 @@ export function buildScreenshotFilename(params: ScreenshotFilenameParams): strin
   }
   const device = slugify(params.deviceName ?? '') || 'device';
   const width = Math.max(0, Math.round(params.width ?? 0));
+  if (params.scope === 'page') return `widthwise-${host}-${device}-${width}w-full-page-${timestamp}.png`;
   const height = Math.max(0, Math.round(params.height ?? 0));
   return `widthwise-${host}-${device}-${width}x${height}-${timestamp}.png`;
 }

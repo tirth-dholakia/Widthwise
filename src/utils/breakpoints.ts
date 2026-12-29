@@ -137,6 +137,20 @@ export function mostUsed(breakpoints: readonly Breakpoint[], limit: number): Bre
     .sort((a, b) => a.width - b.width);
 }
 
+/**
+ * Groups breakpoints one pixel apart, so shared widths are not listed twice.
+ * They are common: `max-width: 640px` changes at 641, `min-width: 640px` at 640.
+ */
+export function groupAdjacent(breakpoints: readonly Breakpoint[]): Breakpoint[][] {
+  const groups: Breakpoint[][] = [];
+  for (const breakpoint of breakpoints) {
+    const group = groups.at(-1);
+    if (group?.at(-1)?.width === breakpoint.width - 1) group.push(breakpoint);
+    else groups.push([breakpoint]);
+  }
+  return groups;
+}
+
 /** Adds up lists that describe different stylesheets of one page. */
 export function sumBreakpoints(lists: Iterable<readonly Breakpoint[]>): Breakpoint[] {
   return combine(lists, (a, b) => a + b);
