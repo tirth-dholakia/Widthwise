@@ -12,6 +12,7 @@ import {
   viewportEdges,
   type OverflowResult,
 } from '../utils/overflow';
+import type { SweepMeasurement } from '../utils/sweep';
 
 /** Scans are throttled, so constantly animating pages stay responsive. */
 const SCAN_INTERVAL_MS = 400;
@@ -116,6 +117,13 @@ function findCulprits(overlayScrollbars: boolean): { pagePx: number; culprits: C
     culprits.push({ element, px, label: describeElement(element.tagName, element.id, [...element.classList]) });
   }
   return { pagePx, culprits };
+}
+
+/** One-off measurement without outlines, for width sweeps. */
+export function measureOverflow(overlayScrollbars: boolean): SweepMeasurement {
+  const { pagePx, culprits } = findCulprits(overlayScrollbars);
+  const worst = culprits.reduce<Culprit | null>((max, item) => (max && max.px >= item.px ? max : item), null);
+  return { pagePx, cause: worst?.label ?? '' };
 }
 
 export function createOverflowFinder(report: (result: OverflowResult) => void): OverflowFinder {

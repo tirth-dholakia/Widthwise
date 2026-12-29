@@ -16,6 +16,7 @@ export type ShortcutAction =
   | 'toggle-sync-nav'
   | 'toggle-overflow'
   | 'toggle-breakpoints'
+  | 'sweep-widths'
   | 'open-presets'
   | 'add-device'
   | 'show-help';
@@ -49,6 +50,7 @@ export const SHORTCUTS: ShortcutDefinition[] = [
   { action: 'toggle-sync-nav', key: 'n', shift: false, label: 'N', description: 'Toggle Sync Nav' },
   { action: 'toggle-overflow', key: 'o', shift: false, label: 'O', description: 'Find sideways overflow' },
   { action: 'toggle-breakpoints', key: 'b', shift: false, label: 'B', description: 'Show the page’s breakpoints' },
+  { action: 'sweep-widths', key: 'w', shift: false, label: 'W', description: 'Sweep widths for overflow (or stop)' },
   { action: 'open-presets', key: 'p', shift: false, label: 'P', description: 'Open device preset import / export' },
   { action: 'add-device', key: 'a', shift: false, label: 'A', description: 'Open Add Device dialog' },
   { action: 'show-help', key: '?', label: '?', description: 'Show this cheat sheet' },

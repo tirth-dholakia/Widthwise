@@ -7,7 +7,7 @@
 export const OVERFLOW_TOLERANCE_PX = 1;
 /** Elements outlined and listed per device; the total is still reported. */
 export const MAX_OVERFLOW_ITEMS = 20;
-const MAX_LABEL_LENGTH = 60;
+export const MAX_LABEL_LENGTH = 60;
 
 export interface OverflowItem {
   /** Short CSS-like description, e.g. `div#hero.wide`. */

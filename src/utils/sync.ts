@@ -8,7 +8,8 @@
  */
 
 import { isBreakpointReport, type BreakpointReport } from './breakpoints';
-import { isOverflowResult, type OverflowResult } from './overflow';
+import { isOverflowResult, MAX_LABEL_LENGTH, type OverflowResult } from './overflow';
+import type { SweepMeasurement } from './sweep';
 
 // ── Message contracts ───────────────────────────────────────────────────────
 
@@ -21,6 +22,8 @@ export const FRAME_CONFIG = 'WIDTHWISE_CONFIG' as const;
 export const FRAME_OVERFLOW = 'WIDTHWISE_OVERFLOW' as const;
 export const FRAME_SHOW_OVERFLOW = 'WIDTHWISE_SHOW_OVERFLOW' as const;
 export const FRAME_BREAKPOINTS = 'WIDTHWISE_BREAKPOINTS' as const;
+export const FRAME_MEASURE = 'WIDTHWISE_MEASURE' as const;
+export const FRAME_MEASURED = 'WIDTHWISE_MEASURED' as const;
 
 /** Per-device settings a frame needs; sent with INIT and on every change. */
 export interface FrameSettings {
@@ -85,6 +88,20 @@ export interface FrameBreakpointsMessage extends BreakpointReport {
   deviceId: string;
 }
 
+/** viewer → frame: measure overflow once the frame has been resized to `width`. */
+export interface FrameMeasureMessage {
+  type: typeof FRAME_MEASURE;
+  requestId: number;
+  width: number;
+}
+
+/** frame → viewer: answer to FRAME_MEASURE. */
+export interface FrameMeasuredMessage extends SweepMeasurement {
+  type: typeof FRAME_MEASURED;
+  deviceId: string;
+  requestId: number;
+}
+
 /** viewer → frame: scroll to an element from the last overflow results. */
 export interface FrameShowOverflowMessage {
   type: typeof FRAME_SHOW_OVERFLOW;
@@ -97,13 +114,15 @@ export type FrameSyncMessage =
   | FrameScrollMessage
   | FrameNavMessage
   | FrameOverflowMessage
-  | FrameBreakpointsMessage;
+  | FrameBreakpointsMessage
+  | FrameMeasuredMessage;
 /** Messages flowing viewer → frame. */
 export type ViewerSyncMessage =
   | FrameInitMessage
   | FrameApplyScrollMessage
   | ViewerConfigMessage
-  | FrameShowOverflowMessage;
+  | FrameShowOverflowMessage
+  | FrameMeasureMessage;
 
 function hasFrameSettings(message: Record<string, unknown>): boolean {
   return (
@@ -137,6 +156,14 @@ export function isFrameSyncMessage(value: unknown): value is FrameSyncMessage {
       return typeof message.deviceId === 'string' && isOverflowResult(message);
     case FRAME_BREAKPOINTS:
       return typeof message.deviceId === 'string' && isBreakpointReport(message);
+    case FRAME_MEASURED:
+      return (
+        typeof message.deviceId === 'string' &&
+        Number.isInteger(message.requestId) &&
+        Number.isFinite(message.pagePx) &&
+        typeof message.cause === 'string' &&
+        message.cause.length <= MAX_LABEL_LENGTH
+      );
     default:
       return false;
   }
@@ -154,6 +181,8 @@ export function isViewerSyncMessage(value: unknown): value is ViewerSyncMessage 
       return hasFrameSettings(message);
     case FRAME_SHOW_OVERFLOW:
       return Number.isInteger(message.index);
+    case FRAME_MEASURE:
+      return Number.isInteger(message.requestId) && Number.isInteger(message.width);
     default:
       return false;
   }

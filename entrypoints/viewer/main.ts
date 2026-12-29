@@ -1,7 +1,7 @@
 import './style.css';
 
 import { openAddDeviceDialog } from '../../src/ui/add-device-dialog';
-import { createBreakpointBar, type BreakpointBar } from '../../src/ui/breakpoint-bar';
+import { createBreakpointBar, type BreakpointBar, type SweepState } from '../../src/ui/breakpoint-bar';
 import { createDeviceCard, type DeviceCard, type DeviceCardHandlers } from '../../src/ui/device-card';
 import { el } from '../../src/ui/dom';
 import { createTopbar, type Topbar } from '../../src/ui/topbar';
@@ -14,6 +14,7 @@ import { mayFetchSheet, sumBreakpoints, unionBreakpoints, type Breakpoint } from
 import { buildPresetExport, mergePresetDevices } from '../../src/utils/presets';
 import { formatTimestamp } from '../../src/utils/screenshot';
 import { matchShortcut } from '../../src/utils/shortcuts';
+import { sweepWidths, type OverflowRange, type SweepMeasurement } from '../../src/utils/sweep';
 import { loadDevices, loadSettings, saveDevices, saveSettings } from '../../src/storage/devices';
 import type { DevicePreset, LayoutMode, ViewerSettings } from '../../src/types/device';
 import { DEFAULT_SETTINGS } from '../../src/types/device';
@@ -28,6 +29,8 @@ import {
   FRAME_BREAKPOINTS,
   FRAME_CONFIG,
   FRAME_INIT,
+  FRAME_MEASURE,
+  FRAME_MEASURED,
   FRAME_NAV,
   FRAME_OVERFLOW,
   FRAME_READY,
@@ -44,6 +47,7 @@ const CANVAS_PADDING_PX = 32;
 const CARD_GAP_PX = 16;
 /** Card width at which its header controls (which do not scale) stop shrinking. */
 const CARD_MIN_WIDTH_PX = 426;
+const MEASURE_TIMEOUT_MS = 5000;
 
 const LAYOUT_CLASSES: Record<LayoutMode, string> = {
   row: 'flex flex-nowrap items-start gap-4',
@@ -62,6 +66,11 @@ const cards = new Map<string, DeviceCard>();
 const breakpointResults = new Map<string, { breakpoints: Breakpoint[]; unreadable: number }>();
 /** Saved widths of devices that a breakpoint jump resized for now. */
 const widthsBeforeJump = new Map<string, number>();
+let sweepState: SweepState = { kind: 'idle' };
+let activeSweep: { deviceId: string; startWidth: number; controller: AbortController } | null = null;
+/** The measurement the running sweep is waiting for. */
+let pendingMeasure: { requestId: number; resolve(result: SweepMeasurement): void } | null = null;
+let lastRequestId = 0;
 let topbar: Topbar | null = null;
 let breakpointBar: BreakpointBar | null = null;
 let canvas: HTMLElement | null = null;
@@ -115,6 +124,7 @@ function cardHandlers(device: DevicePreset): DeviceCardHandlers {
       devicesChanged();
     },
     onResize(width, height) {
+      stopSweep(device.id);
       const nextWidth = clampDeviceSize(width);
       if (nextWidth !== device.width) widthsBeforeJump.delete(device.id);
       device.width = nextWidth;
@@ -123,6 +133,7 @@ function cardHandlers(device: DevicePreset): DeviceCardHandlers {
       devicesChanged();
     },
     onRotate() {
+      stopSweep(device.id);
       const rotated = rotateSize(device);
       device.width = rotated.width;
       device.height = rotated.height;
@@ -142,6 +153,7 @@ function cardHandlers(device: DevicePreset): DeviceCardHandlers {
       card()?.postMessage({ type: FRAME_SHOW_OVERFLOW, index });
     },
     onRemove() {
+      clearSweep(device.id);
       card()?.el.remove();
       cards.delete(device.id);
       breakpointResults.delete(device.id);
@@ -175,7 +187,10 @@ function updateTitle(): void {
 
 /** Point the workspace at a page. A different page always starts at the top. */
 function setCurrentUrl(url: string): void {
-  if (url !== currentUrl) lastScrollRatios = { ratioX: 0, ratioY: 0 };
+  if (url !== currentUrl) {
+    clearSweep(); // its results describe the previous page
+    lastScrollRatios = { ratioX: 0, ratioY: 0 };
+  }
   currentUrl = url;
   topbar?.setUrlError('');
   topbar?.setUrl(url);
@@ -184,6 +199,7 @@ function setCurrentUrl(url: string): void {
 
 function loadUrlIntoFrames(): void {
   clearSheetCache();
+  clearSweep();
   breakpointResults.clear();
   renderBreakpointBar();
   for (const card of cards.values()) card.loadUrl(currentUrl);
@@ -201,6 +217,7 @@ function renderBreakpointBar(): void {
     hasPage: currentUrl !== '',
     unreadable: Math.max(0, ...results.map(({ unreadable }) => unreadable)),
     jumpedIds: new Set(widthsBeforeJump.keys()),
+    sweep: sweepState,
   });
 }
 
@@ -233,13 +250,122 @@ function setTemporaryWidth(deviceId: string, width: number): void {
   if (width === saved) widthsBeforeJump.delete(deviceId);
   else widthsBeforeJump.set(deviceId, saved);
   entry.card.update(entry.device);
-  entry.card.el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   renderBreakpointBar();
+}
+
+function jumpToWidth(deviceId: string, width: number): void {
+  stopSweep();
+  setTemporaryWidth(deviceId, width);
+  cards.get(deviceId)?.el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
 
 function resetWidth(deviceId: string): void {
   const saved = widthsBeforeJump.get(deviceId);
-  if (saved !== undefined) setTemporaryWidth(deviceId, saved);
+  if (saved !== undefined) jumpToWidth(deviceId, saved);
+}
+
+// ── Width sweep ─────────────────────────────────────────────────────────────
+
+function setSweepState(state: SweepState): void {
+  sweepState = state;
+  renderBreakpointBar();
+}
+
+/** Ends the running sweep at once and puts the device back. Other devices' sweeps are left alone. */
+function stopSweep(deviceId?: string): void {
+  if (!activeSweep || (deviceId !== undefined && deviceId !== activeSweep.deviceId)) return;
+  const { controller, deviceId: sweptId, startWidth } = activeSweep;
+  activeSweep = null;
+  pendingMeasure = null;
+  controller.abort();
+  setTemporaryWidth(sweptId, startWidth);
+  // Resizing moved the page; return it to where the other devices are.
+  if (settings.syncScroll) cards.get(sweptId)?.postMessage({ type: FRAME_APPLY_SCROLL, ...lastScrollRatios });
+  setSweepState({ kind: 'idle' });
+}
+
+/** Also drops results: the page or device they describe is gone. */
+function clearSweep(deviceId?: string): void {
+  stopSweep(deviceId);
+  if (sweepState.kind === 'done' && (deviceId === undefined || deviceId === sweepState.deviceId)) {
+    setSweepState({ kind: 'idle' });
+  }
+}
+
+function measureWidth(deviceId: string, width: number, signal: AbortSignal): Promise<SweepMeasurement> {
+  return new Promise((resolve, reject) => {
+    const requestId = ++lastRequestId;
+    const timer = setTimeout(() => reject(new Error('the page stopped responding')), MEASURE_TIMEOUT_MS);
+    signal.addEventListener('abort', () => {
+      clearTimeout(timer);
+      reject(signal.reason as Error);
+    });
+    pendingMeasure = {
+      requestId,
+      resolve(result) {
+        clearTimeout(timer);
+        resolve(result);
+      },
+    };
+    setTemporaryWidth(deviceId, width);
+    cards.get(deviceId)?.postMessage({ type: FRAME_MEASURE, requestId, width });
+  });
+}
+
+/** Breakpoints make a sweep more precise; right after opening the bar they need a moment. */
+async function waitForBreakpoints(): Promise<number[]> {
+  for (let i = 0; i < 10 && breakpointResults.size === 0; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  return unionBreakpoints([...breakpointResults.values()].map(({ breakpoints }) => breakpoints)).map(({ width }) => width);
+}
+
+async function runSweep(deviceId: string): Promise<void> {
+  const entry = findCardEntry(deviceId);
+  if (!entry || !currentUrl) return;
+  if (capturing) {
+    showToast('Finish the current capture first', 4000);
+    return;
+  }
+  if (entry.card.isLoading()) {
+    showToast('Wait for the page to finish loading', 4000);
+    return;
+  }
+  const controller = new AbortController();
+  const { signal } = controller;
+  activeSweep = { deviceId, startWidth: entry.device.width, controller };
+  setSweepState({ kind: 'running', deviceId });
+  entry.card.el.scrollIntoView({ block: 'nearest', inline: 'start' });
+  try {
+    const breakpoints = await waitForBreakpoints();
+    const ranges = await sweepWidths({
+      measure: (width) => measureWidth(deviceId, width, signal),
+      breakpoints,
+      signal,
+    });
+    stopSweep();
+    setSweepState({ kind: 'done', deviceId, ranges });
+  } catch (error) {
+    if (signal.aborted) return; // stopped on purpose, already cleaned up
+    stopSweep();
+    showToast(`Sweep failed: ${errorMessage(error)}`, 6000);
+  }
+}
+
+function toggleSweep(deviceId: string): void {
+  if (activeSweep) stopSweep();
+  else void runSweep(deviceId);
+}
+
+function onSweepShortcut(): void {
+  if (!settings.showBreakpoints) toggleBreakpoints();
+  toggleSweep(breakpointBar?.selectedDeviceId() ?? '');
+}
+
+/** Jump to the worst width of a range, with the overflow finder on to show the cause. */
+function showOverflowRange(deviceId: string, range: OverflowRange): void {
+  if (!settings.findOverflow) toggleFindOverflow();
+  jumpToWidth(deviceId, range.worstWidth);
 }
 
 /** Ask the background worker to (re)register this tab's frame rules before any iframe navigates. */
@@ -338,6 +464,8 @@ function onFrameMessage(event: MessageEvent): void {
       // frames; each frame follows its own. Anything else is the page moving on
       // (form submit, script navigation, bfcache restore).
       breakpointResults.delete(entry.device.id);
+      if (activeSweep?.deviceId === entry.device.id) showToast('Sweep stopped: the page reloaded itself', 5000);
+      clearSweep(entry.device.id);
       const viewerInitiated = entry.card.noteLoaded(normalized, performance.now());
       if (settings.syncNav) {
         if (viewerInitiated) adoptSettledUrl();
@@ -380,8 +508,16 @@ function onFrameMessage(event: MessageEvent): void {
       void showBreakpoints(entry.device.id, data.breakpoints, data.blockedSheets);
       return;
     }
+    case FRAME_MEASURED: {
+      const entry = findCardEntry(data.deviceId);
+      if (!entry || !entry.card.hasSource(event.source) || activeSweep?.deviceId !== data.deviceId) return;
+      if (pendingMeasure?.requestId !== data.requestId) return;
+      pendingMeasure.resolve({ pagePx: data.pagePx, cause: data.cause });
+      return;
+    }
     case FRAME_SCROLL: {
-      if (!settings.syncScroll) return;
+      // Resizing during a sweep moves the page; that is not the user scrolling.
+      if (!settings.syncScroll || activeSweep?.deviceId === data.deviceId) return;
       const entry = findCardEntry(data.deviceId);
       if (!entry || !entry.card.hasSource(event.source)) return;
       lastScrollRatios = { ratioX: data.ratioX, ratioY: data.ratioY };
@@ -484,6 +620,7 @@ function applyBreakpointBar(): void {
 }
 
 function toggleBreakpoints(): void {
+  if (settings.showBreakpoints) stopSweep();
   settings.showBreakpoints = !settings.showBreakpoints;
   breakpointResults.clear();
   applyBreakpointBar();
@@ -512,8 +649,13 @@ function updateCaptureUi(): void {
   for (const card of cards.values()) card.setCaptureBusy(capturing);
 }
 
+function isSweeping(): boolean {
+  if (activeSweep) showToast('Finish or stop the sweep first', 4000);
+  return activeSweep !== null;
+}
+
 async function captureDevice(card: DeviceCard, device: DevicePreset, mode: ScreenshotOutputMode): Promise<void> {
-  if (capturing || !canvas) return;
+  if (capturing || !canvas || isSweeping()) return;
   capturing = true;
   updateCaptureUi();
   const toast: ToastHandle = showToast(mode === 'clipboard' ? 'Copying device PNG…' : 'Capturing device PNG…');
@@ -542,7 +684,7 @@ async function captureDevice(card: DeviceCard, device: DevicePreset, mode: Scree
 }
 
 async function captureCanvas(mode: ScreenshotOutputMode): Promise<void> {
-  if (capturing || !canvas) return;
+  if (capturing || !canvas || isSweeping()) return;
   capturing = true;
   updateCaptureUi();
   const toast: ToastHandle = showToast(mode === 'clipboard' ? 'Copying canvas PNG…' : 'Preparing canvas capture…');
@@ -583,6 +725,7 @@ function exportPresets(): void {
 
 function applyImport(imported: DevicePreset[], mode: 'merge' | 'replace'): void {
   if (mode === 'replace') {
+    clearSweep();
     devices = imported.map((device) => ({ ...device }));
     breakpointResults.clear();
     widthsBeforeJump.clear();
@@ -698,6 +841,9 @@ function onKeydown(event: KeyboardEvent): void {
     case 'toggle-breakpoints':
       toggleBreakpoints();
       return;
+    case 'sweep-widths':
+      onSweepShortcut();
+      return;
     case 'add-device':
       openAddDevice();
       return;
@@ -745,7 +891,12 @@ function buildShell(): void {
     if (event.persisted) void confirmDnrRules();
   });
 
-  breakpointBar = createBreakpointBar({ onJump: setTemporaryWidth, onReset: resetWidth });
+  breakpointBar = createBreakpointBar({
+    onJump: jumpToWidth,
+    onReset: resetWidth,
+    onSweep: toggleSweep,
+    onShowRange: showOverflowRange,
+  });
   canvas = el('main', '');
   emptyNote = el(
     'p',

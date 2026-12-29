@@ -7,6 +7,7 @@ See any webpage at **mobile, tablet and desktop sizes side by side** in one Chro
 - **Scroll or click once:** every device follows.
 - **Find sideways scrolling:** the elements that cause it are outlined and listed.
 - **Jump to breakpoints:** the page's own breakpoints are listed; one click shows the layout just before or after each.
+- **Sweep every width:** find the exact ranges where the page breaks, such as 611–742px, and what causes it.
 - **Capture:** save or copy a PNG of one device or the whole canvas.
 - **Your own sizes:** add, rotate, resize, import and export devices.
 
@@ -65,7 +66,7 @@ Widthwise is not in the Chrome Web Store, so you build it yourself. You need [No
   - Files exported under the project's old name (`resporeview.presets`) still import.
   - Strict import validation: exact types, whole pixels within 100–4096, known categories, ≤100 devices — the whole file is rejected with a specific message (including the offending device index) if anything is malformed.
   - The dialog offers file picking, a validation status line, and **Merge** (append non-duplicates; duplicates = same name case-insensitively + exact size) or **Replace** (overwrite the device list), both persisted and reflected live in the canvas.
-- **Keyboard shortcuts** (`src/utils/shortcuts.ts`): **Shift+S** canvas capture (download), **Shift+C** canvas to clipboard, **R** reload all, **F** fit zoom, **0** reset zoom, **L** row/wrap, **T** theme, **U** mobile UA, **S** sync scroll, **N** sync nav, **O** overflow finder, **B** breakpoints, **A** add device, **P** presets, **?** cheat sheet. Matching is pure and guarded: ignored while typing in inputs/textareas/selects/contenteditable, and when Ctrl/Alt/Meta is held (browser shortcuts win); plain shortcuts refuse Shift. A compact cheat-sheet dialog (`?` or the `keyboard` topbar button) lists everything; shortcuts are disabled while a capture runs or a dialog is open.
+- **Keyboard shortcuts** (`src/utils/shortcuts.ts`): **Shift+S** canvas capture (download), **Shift+C** canvas to clipboard, **R** reload all, **F** fit zoom, **0** reset zoom, **L** row/wrap, **T** theme, **U** mobile UA, **S** sync scroll, **N** sync nav, **O** overflow finder, **B** breakpoints, **W** width sweep, **A** add device, **P** presets, **?** cheat sheet. Matching is pure and guarded: ignored while typing in inputs/textareas/selects/contenteditable, and when Ctrl/Alt/Meta is held (browser shortcuts win); plain shortcuts refuse Shift. A compact cheat-sheet dialog (`?` or the `keyboard` topbar button) lists everything; shortcuts are disabled while a capture runs or a dialog is open.
 - **Bundled icons.** Google Material Symbols Sharp SVGs are generated into `src/ui/icons.gen.ts` — no external font/CDN requests (MV3 compliant). All DOM is built with `createElement`/`textContent`; user-supplied URLs and names never touch `innerHTML`.
 
 ### Overflow finder
@@ -79,6 +80,12 @@ Widthwise is not in the Chrome Web Store, so you build it yourself. You need [No
 - **Jumps are temporary.** **Reset width** brings the saved size back, and jumps are never written to your saved or exported devices.
 - **Understands** `min-width` / `max-width`, range syntax (`width >= 48rem`), nested CSS, `@import`, and stylesheets on other sites such as CDNs. Those are fetched by the viewer without cookies; a public page can never make it request addresses on your local network.
 - **Limits.** Breakpoints set in JavaScript, container queries, `calc()` widths and `@import`s inside a stylesheet from another site are not found.
+
+### Width sweep
+- **Finds where a page scrolls sideways.** **Sweep widths** in the breakpoint bar, or **W**, resizes the chosen device from 320 to 1440px and lists the exact ranges with overflow, each with the element that sticks out furthest. Click a range to see its worst width with the overflow finder on. The device then returns to its own size.
+- **How it samples.** Every 10px, both sides of every known breakpoint, then pixel by pixel towards each edge. Overflow narrower than 10px that does not start at a breakpoint can be missed.
+- **Scrollbars follow the device.** Sweeping a desktop device also reports `100vw` elements, which are wider than the page once a scrollbar takes space; phones and tablets do not.
+- It stops if the page reloads itself, and screenshots wait until it is done.
 
 ## Development
 
@@ -106,6 +113,7 @@ npm run compile    # wxt prepare + tsc --noEmit
 | `src/utils/sync.ts` | Scroll ratio math, echo suppression, nav dedupe, message type guards (pure) |
 | `src/utils/overflow.ts` | Overflow measurements, labels, summaries, result validation (pure) |
 | `src/utils/breakpoints.ts` | Media query parsing, breakpoint collection and merging, fetch policy (pure) |
+| `src/utils/sweep.ts` | Width sweep: sampling, edge search, overflow ranges (pure) |
 | `src/frame/breakpoint-scanner.ts` | Reads stylesheets inside device frames, rescans when they change |
 | `src/frame/overflow-finder.ts` | Overflow finder inside device frames: DOM scan, outlines, rescans |
 | `src/utils/screenshot.ts` | Crop rect math, canvas tile planning, screenshot filenames (pure) |
@@ -126,10 +134,12 @@ frame → viewer: WIDTHWISE_READY {url}          WIDTHWISE_SCROLL {deviceId, rat
                 WIDTHWISE_NAV {deviceId, url, userInitiated}
                 WIDTHWISE_OVERFLOW {deviceId, pagePx, total, items: [{label, px}]}
                 WIDTHWISE_BREAKPOINTS {deviceId, breakpoints: [{width, count}], blockedSheets}
+                WIDTHWISE_MEASURED {deviceId, requestId, pagePx, cause}
 viewer → frame: WIDTHWISE_INIT {deviceId, ...settings}
                 WIDTHWISE_APPLY_SCROLL {ratioX, ratioY}
                 WIDTHWISE_CONFIG {...settings}
                 WIDTHWISE_SHOW_OVERFLOW {index}
+                WIDTHWISE_MEASURE {requestId, width}
 settings = {syncScroll, syncNav, findOverflow, overlayScrollbars, findBreakpoints}
 ```
 

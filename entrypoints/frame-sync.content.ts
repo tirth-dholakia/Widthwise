@@ -1,11 +1,13 @@
 import { defineContentScript } from '#imports';
 import { createBreakpointScanner } from '../src/frame/breakpoint-scanner';
-import { createOverflowFinder } from '../src/frame/overflow-finder';
+import { createOverflowFinder, measureOverflow } from '../src/frame/overflow-finder';
 import {
   FRAME_APPLY_SCROLL,
   FRAME_BREAKPOINTS,
   FRAME_CONFIG,
   FRAME_INIT,
+  FRAME_MEASURE,
+  FRAME_MEASURED,
   FRAME_NAV,
   FRAME_OVERFLOW,
   FRAME_READY,
@@ -21,6 +23,10 @@ import {
 
 /** Only http(s) link clicks are synced; javascript:, mailto:, tel:, data:, … are ignored. */
 const NAV_ALLOWED_SCHEME_RE = /^https?:/i;
+/** A resize reaches the frame asynchronously; stop waiting for it after this. */
+const RESIZE_TIMEOUT_MS = 1000;
+/** Gives the page's own resize handlers time to run before measuring. */
+const RESIZE_SETTLE_MS = 30;
 
 /**
  * Minimal Navigation API surface used as the PRIMARY SPA route detector.
@@ -52,9 +58,11 @@ function getNavigationApi(): NavigationLike | null {
  * viewer (no background-worker round-trips, so 60fps scrolling stays cheap):
  *
  * frame → viewer: WIDTHWISE_READY, WIDTHWISE_SCROLL, WIDTHWISE_NAV,
- *                 WIDTHWISE_OVERFLOW, WIDTHWISE_BREAKPOINTS
+ *                 WIDTHWISE_OVERFLOW, WIDTHWISE_BREAKPOINTS,
+ *                 WIDTHWISE_MEASURED
  * viewer → frame: WIDTHWISE_INIT, WIDTHWISE_APPLY_SCROLL,
- *                 WIDTHWISE_CONFIG, WIDTHWISE_SHOW_OVERFLOW
+ *                 WIDTHWISE_CONFIG, WIDTHWISE_SHOW_OVERFLOW,
+ *                 WIDTHWISE_MEASURE
  *
  * Every incoming message is authenticated: it must come from the top window
  * (the viewer) AND from the extension's own origin.
@@ -79,6 +87,7 @@ export default defineContentScript({
     let deviceId: string | null = null;
     let syncScroll = false;
     let syncNav = false;
+    let overlayScrollbars = false;
     let suppressScrollUntil = 0;
     let listenersActive = false;
     let scrollFramePending = false;
@@ -96,10 +105,22 @@ export default defineContentScript({
     function applySettings(settings: FrameSettings): void {
       syncScroll = settings.syncScroll;
       syncNav = settings.syncNav;
+      overlayScrollbars = settings.overlayScrollbars;
       if (settings.findOverflow) overflowFinder.enable(settings.overlayScrollbars);
       else overflowFinder.disable();
       if (settings.findBreakpoints) breakpointScanner.enable();
       else breakpointScanner.disable();
+    }
+
+    /** Timers, not animation frames: those pause in frames scrolled out of view. */
+    async function measureAt(width: number, requestId: number): Promise<void> {
+      const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+      const deadline = performance.now() + RESIZE_TIMEOUT_MS;
+      // Browser zoom can round the inner width by a pixel.
+      while (Math.abs(window.innerWidth - width) > 1 && performance.now() < deadline) await wait(5);
+      await wait(RESIZE_SETTLE_MS);
+      if (deviceId === null) return;
+      postToTop({ type: FRAME_MEASURED, deviceId, requestId, ...measureOverflow(overlayScrollbars) });
     }
 
     function maxScrollX(): number {
@@ -238,6 +259,9 @@ export default defineContentScript({
           return;
         case FRAME_SHOW_OVERFLOW:
           overflowFinder.reveal(data.index);
+          return;
+        case FRAME_MEASURE:
+          void measureAt(data.width, data.requestId);
           return;
       }
     });

@@ -118,6 +118,15 @@ describe('isFrameSyncMessage', () => {
     expect(isFrameSyncMessage({ ...message, blockedSheets: undefined })).toBe(false);
   });
 
+  it('validates sweep measurements', () => {
+    const message = { type: 'WIDTHWISE_MEASURED', deviceId: 'd1', requestId: 1, pagePx: 0, cause: '' };
+    expect(isFrameSyncMessage(message)).toBe(true);
+    expect(isFrameSyncMessage({ ...message, cause: 'x'.repeat(61) })).toBe(false);
+    expect(isFrameSyncMessage({ ...message, requestId: '1' })).toBe(false);
+    expect(isViewerSyncMessage({ type: 'WIDTHWISE_MEASURE', requestId: 1, width: 320 })).toBe(true);
+    expect(isViewerSyncMessage({ type: 'WIDTHWISE_MEASURE', requestId: 1 })).toBe(false);
+  });
+
   it('validates overflow results', () => {
     const message = { type: 'WIDTHWISE_OVERFLOW', deviceId: 'd1', pagePx: 9, total: 1, items: [{ label: 'a', px: 9 }] };
     expect(isFrameSyncMessage(message)).toBe(true);
