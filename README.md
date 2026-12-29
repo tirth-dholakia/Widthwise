@@ -1,6 +1,30 @@
 # Widthwise
 
-Preview and test any webpage across **mobile, tablet, and desktop breakpoints side-by-side** in a single dedicated workspace tab. Manifest V3 Chrome extension built with **WXT**, vanilla **TypeScript** (strict), and **Tailwind CSS v4**.
+See any webpage at **mobile, tablet and desktop sizes side by side** in one Chrome tab, and find what breaks.
+
+![Widthwise showing one page on three devices, with the table that is too wide for the phone outlined in red](docs/screenshot.png)
+
+- **Scroll or click once:** every device follows.
+- **Find sideways scrolling:** the elements that cause it are outlined and listed.
+- **Capture:** save or copy a PNG of one device or the whole canvas.
+- **Your own sizes:** add, rotate, resize, import and export devices.
+
+## Install
+
+Widthwise is not in the Chrome Web Store, so you build it yourself. You need [Node.js](https://nodejs.org).
+
+1. Download the code and build it:
+   ```bash
+   git clone https://github.com/tirth-dholakia/Widthwise.git
+   cd Widthwise
+   npm install
+   npm run build
+   ```
+2. Open `chrome://extensions` and turn on **Developer mode**.
+3. Click **Load unpacked** and select the `.output/chrome-mv3` folder.
+4. Open any page and click the Widthwise icon. Press `?` for keyboard shortcuts.
+
+**Good to know:** to show sites that refuse to be embedded, Widthwise removes their framing and content security headers, only for pages inside its own tab. Use it for testing, not for everyday browsing.
 
 ## Features
 
@@ -49,21 +73,18 @@ Preview and test any webpage across **mobile, tablet, and desktop breakpoints si
 - **Device-aware scrollbars.** Phones and tablets draw scrollbars over the page, so `100vw` elements are only reported on desktop devices.
 - **Limits.** Overflow from `::before` / `::after`, margins or shadow DOM is measured, but shown as "Cause not found". Outlines are part of the page view, so they appear in screenshots.
 
-## Commands
+## Development
+
+Manifest V3 extension built with [WXT](https://wxt.dev), vanilla TypeScript (strict) and Tailwind CSS v4.
 
 ```bash
 npm install        # install deps + wxt prepare (type generation)
 npm run dev        # dev mode with HMR
 npm run build      # production build → .output/chrome-mv3
+npm run zip        # packaged build → .output/widthwise-<version>-chrome.zip
 npm run test       # Vitest unit tests (pure logic)
 npm run compile    # wxt prepare + tsc --noEmit
 ```
-
-## Load in Chrome
-
-1. `npm run build`
-2. Open `chrome://extensions` → enable **Developer mode** → **Load unpacked**
-3. Select the `.output/chrome-mv3` folder
 
 ## Structure
 
@@ -120,3 +141,7 @@ Every message is authenticated on both sides: frames only accept messages from `
 12. **Presets export/import:** open the presets dialog (tune icon or `P`) → Export JSON → `widthwise-presets-<timestamp>.json` with the exact v1 envelope; edit it (rename a device, add one, corrupt a width) → Import → valid files show a green count with Merge/Replace enabled, corrupt files show a specific red error (including the device index); Merge adds only non-duplicates (`Merged N new device(s), skipped M duplicate(s)`), Replace overwrites the list — both persist across viewer restarts.
 13. **Keyboard shortcuts:** press `?` (or the keyboard icon) → cheat-sheet dialog; `R` reloads all frames, `F` fits, `L`/`T`/`U` toggle layout/theme/UA, `Shift+S`/`Shift+C` capture; typing in the URL bar or a device-name field never triggers shortcuts; Ctrl/Cmd combos are left to the browser; shortcuts are inert during captures and while a dialog is open.
 14. **Phase 1–3 regressions:** zoom/Fit/Row-Wrap/theme, sync scroll + nav, Mobile UA, per-device/canvas downloads, URL-bar normalization, restricted-page empty state, and session-rule cleanup all still work.
+
+## License
+
+[MIT](LICENSE). Bundled icons are Google Material Symbols, licensed under Apache-2.0.
