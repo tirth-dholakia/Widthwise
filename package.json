@@ -1,0 +1,24 @@
+{
+  "name": "resporeview",
+  "version": "0.1.0",
+  "description": "Preview and test any webpage across mobile, tablet, and desktop breakpoints side-by-side in a single tab.",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wxt",
+    "build": "wxt build",
+    "zip": "wxt zip",
+    "compile": "wxt prepare && tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "postinstall": "wxt prepare"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@wxt-dev/storage": "^1.4.0",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2",
+    "wxt": "^0.21.5"
+  }
+}

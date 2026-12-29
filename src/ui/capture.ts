@@ -1,0 +1,319 @@
+/**
+ * Capture & stitching engine for PNG screenshots (per-device + full canvas).
+ *
+ * MV3 notes:
+ * - Cross-origin iframe contents cannot be read directly, so pixels come from
+ *   the background worker via `browser.tabs.captureVisibleTab` — no
+ *   DOM-to-canvas libraries, no SVG foreignObject, no chrome.debugger.
+ * - Chrome throttles captureVisibleTab to 2 calls/second
+ *   (MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND): multi-tile captures space
+ *   calls at least MIN_CAPTURE_INTERVAL_MS apart, so a stitch is never
+ *   rejected mid-way.
+ * - Captured bitmaps are scaled by the viewer's devicePixelRatio; all crop
+ *   rectangles are DPR-scaled and clamped via computeCropRect.
+ * - A re-entrancy lock guarantees only one capture runs at a time.
+ */
+
+import type { CaptureVisibleTabResponse } from '../types/messages';
+import { CAPTURE_VISIBLE_TAB } from '../types/messages';
+import {
+  buildScreenshotFilename,
+  computeCropRect,
+  planCanvasTiles,
+  type CropRect,
+  type Rect,
+  type Size,
+} from '../utils/screenshot';
+
+/** Chrome quota: MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND = 2 → ≥550 ms between calls. */
+export const MIN_CAPTURE_INTERVAL_MS = 550;
+
+/** Chrome caps canvas dimensions; refuse to build anything larger. */
+const MAX_STITCHED_EDGE_PX = 16384;
+
+export interface CaptureFeedbackHooks {
+  onProgress?(message: string): void;
+  onWarning?(message: string): void;
+  /** Called around every captureVisibleTab call so UI feedback (e.g. toasts) can be hidden from the captured pixels. */
+  onSuspendFeedback?(): void;
+  onResumeFeedback?(): void;
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** Wait two animation frames so the just-scrolled content is actually painted. */
+function waitForPaint(): Promise<void> {
+  return new Promise((resolve) => {
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => resolve());
+    });
+  });
+}
+
+function decodeImage(dataUrl: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => resolve(image);
+    image.onerror = () => reject(new Error('Failed to decode the captured screenshot.'));
+    image.src = dataUrl;
+  });
+}
+
+async function requestCaptureDataUrl(): Promise<string> {
+  const response = (await browser.runtime.sendMessage({
+    type: CAPTURE_VISIBLE_TAB,
+  })) as CaptureVisibleTabResponse | undefined;
+  if (!response?.ok) {
+    throw new Error(response?.error ?? 'The screen capture request failed.');
+  }
+  return response.dataUrl;
+}
+
+function canvasToBlob(canvas: HTMLCanvasElement): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob((blob) => {
+      if (blob) resolve(blob);
+      else reject(new Error('PNG export failed.'));
+    }, 'image/png');
+  });
+}
+
+function drawCrop(image: HTMLImageElement, crop: CropRect, target: HTMLCanvasElement): void {
+  const context = target.getContext('2d');
+  if (!context) throw new Error('Offscreen canvas 2D context is unavailable.');
+  context.drawImage(
+    image,
+    crop.x,
+    crop.y,
+    crop.width,
+    crop.height,
+    0,
+    0,
+    crop.width,
+    crop.height,
+  );
+}
+
+export function downloadBlob(blob: Blob, filename: string): void {
+  const objectUrl = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = objectUrl;
+  anchor.download = filename;
+  document.body.append(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(objectUrl), 5000);
+}
+
+export type ScreenshotOutputMode = 'download' | 'clipboard';
+
+async function copyBlobToClipboard(blob: Blob): Promise<void> {
+  // Works in focused chrome-extension:// pages without a clipboardWrite permission.
+  await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+}
+
+/**
+ * Deliver the finished PNG: download it, or write it to the system clipboard.
+ * Clipboard failures never pass silently — they surface as a clear error that
+ * points at the download action.
+ */
+async function finishCapture(blob: Blob, filename: string, mode: ScreenshotOutputMode): Promise<string> {
+  if (mode === 'clipboard') {
+    try {
+      await copyBlobToClipboard(blob);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      throw new Error(`Clipboard write failed (${detail}). Use the download action instead.`);
+    }
+    return filename;
+  }
+  downloadBlob(blob, filename);
+  return filename;
+}
+
+// ── Re-entrancy lock ────────────────────────────────────────────────────────
+
+let captureInUse = false;
+
+export function isCaptureInUse(): boolean {
+  return captureInUse;
+}
+
+async function runExclusive<T>(task: () => Promise<T>): Promise<T> {
+  if (captureInUse) throw new Error('A capture is already in progress.');
+  captureInUse = true;
+  try {
+    return await task();
+  } finally {
+    captureInUse = false;
+  }
+}
+
+// ── Per-device capture ──────────────────────────────────────────────────────
+
+export interface CaptureDeviceOptions extends CaptureFeedbackHooks {
+  /** The device card's iframe clip container (the rendered page viewport). */
+  clipElement: HTMLElement;
+  url: string;
+  deviceName: string;
+  width: number;
+  height: number;
+  /** Where the PNG goes: browser download or system clipboard. */
+  mode: ScreenshotOutputMode;
+}
+
+/**
+ * Capture one device viewport and download it as a PNG.
+ * Resolves with the generated filename.
+ */
+export async function captureDeviceFrame(options: CaptureDeviceOptions): Promise<string> {
+  return runExclusive(async () => {
+    const { clipElement } = options;
+    clipElement.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+    await waitForPaint();
+
+    // Keep UI feedback (toasts) out of the captured pixels.
+    options.onSuspendFeedback?.();
+    let dataUrl: string;
+    try {
+      dataUrl = await requestCaptureDataUrl();
+    } finally {
+      options.onResumeFeedback?.();
+    }
+
+    const image = await decodeImage(dataUrl);
+    const rect: Rect = clipElement.getBoundingClientRect();
+    const dpr = window.devicePixelRatio > 0 ? window.devicePixelRatio : 1;
+    const crop = computeCropRect(
+      rect,
+      { width: window.innerWidth, height: window.innerHeight },
+      dpr,
+      { width: image.naturalWidth, height: image.naturalHeight },
+    );
+    if (!crop) throw new Error('The device viewport is not visible on screen.');
+
+    const target = document.createElement('canvas');
+    target.width = crop.width;
+    target.height = crop.height;
+    drawCrop(image, crop, target);
+    const blob = await canvasToBlob(target);
+    const filename = buildScreenshotFilename({
+      url: options.url,
+      scope: 'device',
+      deviceName: options.deviceName,
+      width: options.width,
+      height: options.height,
+      now: new Date(),
+    });
+    await finishCapture(blob, filename, options.mode);
+    return filename;
+  });
+}
+
+// ── Full-canvas capture ─────────────────────────────────────────────────────
+
+export interface CaptureCanvasOptions extends CaptureFeedbackHooks {
+  /** The scrollable canvas element below the topbar. */
+  canvasEl: HTMLElement;
+  url: string;
+  /** Where the PNG goes: browser download or system clipboard. */
+  mode: ScreenshotOutputMode;
+}
+
+/**
+ * Capture the whole scrollable canvas by stitching viewport tiles; downloads
+ * a single PNG. Resolves with the generated filename.
+ */
+export async function captureFullCanvas(options: CaptureCanvasOptions): Promise<string> {
+  return runExclusive(async () => {
+    const { canvasEl } = options;
+    const viewW = canvasEl.clientWidth;
+    const viewH = canvasEl.clientHeight;
+    if (viewW <= 0 || viewH <= 0) throw new Error('The canvas is not visible.');
+    const plan = planCanvasTiles(canvasEl.scrollWidth, canvasEl.scrollHeight, viewW, viewH);
+    if (plan.tiles.length === 0) throw new Error('Nothing to capture — the canvas is empty.');
+    if (plan.truncated) {
+      options.onWarning?.(`Canvas is very large — capturing the first ${plan.tiles.length} tiles only.`);
+    }
+
+    const originalScrollX = canvasEl.scrollLeft;
+    const originalScrollY = canvasEl.scrollTop;
+    const dpr = window.devicePixelRatio > 0 ? window.devicePixelRatio : 1;
+
+    // Crop the canvas's client area — its own scrollbars are excluded because
+    // clientWidth/Height stop short of the scrollbar gutters.
+    const canvasRect = canvasEl.getBoundingClientRect();
+    const cropRect: Rect = { x: canvasRect.x, y: canvasRect.y, width: viewW, height: viewH };
+    const viewport: Size = { width: viewW, height: viewH };
+
+    // Stitched bitmap covers exactly the captured region, at DPR scale for
+    // HiDPI-sharp output.
+    const capturedWidth = Math.max(...plan.tiles.map((tile) => tile.drawX + tile.width));
+    const capturedHeight = Math.max(...plan.tiles.map((tile) => tile.drawY + tile.height));
+    const stitchWidth = Math.round(capturedWidth * dpr);
+    const stitchHeight = Math.round(capturedHeight * dpr);
+    if (stitchWidth > MAX_STITCHED_EDGE_PX || stitchHeight > MAX_STITCHED_EDGE_PX) {
+      throw new Error('The canvas is too large to stitch into a single PNG.');
+    }
+    const stitched = document.createElement('canvas');
+    stitched.width = stitchWidth;
+    stitched.height = stitchHeight;
+    const stitchContext = stitched.getContext('2d');
+    if (!stitchContext) throw new Error('Offscreen canvas 2D context is unavailable.');
+
+    try {
+      options.onProgress?.('Preparing canvas capture…');
+      let lastCaptureAt = 0;
+      for (const [index, tile] of plan.tiles.entries()) {
+        canvasEl.scrollLeft = tile.scrollX;
+        canvasEl.scrollTop = tile.scrollY;
+        await waitForPaint();
+
+        // Quota safety: never issue captureVisibleTab more than ~2×/second.
+        const elapsed = performance.now() - lastCaptureAt;
+        if (lastCaptureAt > 0 && elapsed < MIN_CAPTURE_INTERVAL_MS) {
+          await delay(MIN_CAPTURE_INTERVAL_MS - elapsed);
+        }
+
+        options.onProgress?.(`Capturing tile ${index + 1} of ${plan.tiles.length}…`);
+        options.onSuspendFeedback?.();
+        let dataUrl: string;
+        try {
+          dataUrl = await requestCaptureDataUrl();
+        } finally {
+          options.onResumeFeedback?.();
+        }
+        lastCaptureAt = performance.now();
+
+        const image = await decodeImage(dataUrl);
+        const crop = computeCropRect(cropRect, viewport, dpr, {
+          width: image.naturalWidth,
+          height: image.naturalHeight,
+        });
+        if (!crop) throw new Error('The canvas is not visible on screen.');
+        stitchContext.drawImage(
+          image,
+          crop.x,
+          crop.y,
+          crop.width,
+          crop.height,
+          Math.round(tile.drawX * dpr),
+          Math.round(tile.drawY * dpr),
+          crop.width,
+          crop.height,
+        );
+      }
+    } finally {
+      // Always restore the user's scroll position, even on failure.
+      canvasEl.scrollLeft = originalScrollX;
+      canvasEl.scrollTop = originalScrollY;
+    }
+
+    const blob = await canvasToBlob(stitched);
+    const filename = buildScreenshotFilename({ url: options.url, scope: 'canvas', now: new Date() });
+    await finishCapture(blob, filename, options.mode);
+    return filename;
+  });
+}

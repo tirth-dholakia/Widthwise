@@ -1,0 +1,207 @@
+import { defineContentScript } from '#imports';
+import {
+  FRAME_APPLY_SCROLL,
+  FRAME_CONFIG,
+  FRAME_INIT,
+  FRAME_NAV,
+  FRAME_READY,
+  FRAME_SCROLL,
+  fromScrollRatio,
+  isEchoSuppressed,
+  isViewerSyncMessage,
+  nextSuppressUntil,
+  toScrollRatio,
+} from '../src/utils/sync';
+
+/** Only http(s) link clicks are synced; javascript:, mailto:, tel:, data:, … are ignored. */
+const NAV_ALLOWED_SCHEME_RE = /^https?:/i;
+
+/**
+ * Minimal Navigation API surface used as the PRIMARY SPA route detector.
+ *
+ * MV3 content scripts run in the ISOLATED world, so monkey-patching
+ * history.pushState / replaceState cannot intercept calls made by a site's
+ * MAIN-world JavaScript router. The browser-level Navigation API observes
+ * every same-document navigation regardless of world. Typed locally with a
+ * narrow structural interface — no `any`.
+ */
+interface NavigationLike {
+  addEventListener(type: 'currententrychange', listener: () => void): void;
+}
+
+function getNavigationApi(): NavigationLike | null {
+  const candidate: unknown = (window as { navigation?: unknown }).navigation;
+  if (typeof candidate !== 'object' || candidate === null) return null;
+  const withListener = candidate as { addEventListener?: unknown };
+  if (typeof withListener.addEventListener !== 'function') return null;
+  return candidate as NavigationLike;
+}
+
+/**
+ * Cross-frame sync engine (synchronized scrolling + navigation).
+ *
+ * Runs in EVERY frame of every page, but exits immediately in top-level
+ * windows — it only ever activates inside <iframe>s embedded by the
+ * Resaporeview viewer page. All communication is window.postMessage with the
+ * viewer (no background-worker round-trips, so 60fps scrolling stays cheap):
+ *
+ * frame → viewer: RESPOREVIEW_READY, RESPOREVIEW_SCROLL, RESPOREVIEW_NAV
+ * viewer → frame: RESPOREVIEW_INIT, RESPOREVIEW_APPLY_SCROLL, RESPOREVIEW_CONFIG
+ *
+ * Every incoming message is authenticated: it must come from the top window
+ * (the viewer) AND from the extension's own origin.
+ */
+export default defineContentScript({
+  matches: ['<all_urls>'],
+  allFrames: true,
+  runAt: 'document_idle',
+  main() {
+    // Never run in normal top-level tabs.
+    if (window.self === window.top) return;
+
+    const extensionOrigin = new URL(browser.runtime.getURL('')).origin;
+    const topWindow = window.top;
+    if (topWindow === null) return;
+
+    const postToTop = (message: unknown): void => {
+      topWindow.postMessage(message, extensionOrigin);
+    };
+
+    let deviceId: string | null = null;
+    let syncScroll = false;
+    let syncNav = false;
+    let suppressScrollUntil = 0;
+    let listenersActive = false;
+    let scrollFramePending = false;
+    /** URL last reported via RESPOREVIEW_NAV — dedupes repeated detector fires. */
+    let lastReportedUrl = window.location.href;
+
+    function maxScrollX(): number {
+      return Math.max(0, document.documentElement.scrollWidth - window.innerWidth);
+    }
+
+    function maxScrollY(): number {
+      return Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+    }
+
+    function reportReady(): void {
+      postToTop({ type: FRAME_READY, url: window.location.href });
+    }
+
+    function reportScroll(): void {
+      if (!syncScroll || deviceId === null) return;
+      postToTop({
+        type: FRAME_SCROLL,
+        deviceId,
+        ratioX: toScrollRatio(window.scrollX, maxScrollX()),
+        ratioY: toScrollRatio(window.scrollY, maxScrollY()),
+      });
+    }
+
+    function onScroll(): void {
+      if (scrollFramePending) return;
+      scrollFramePending = true;
+      requestAnimationFrame(() => {
+        scrollFramePending = false;
+        // Programmatic echoes (from APPLY_SCROLL) are dropped here.
+        if (isEchoSuppressed(suppressScrollUntil, performance.now())) return;
+        reportScroll();
+      });
+    }
+
+    /**
+     * Single URL-change reporter: posts RESPOREVIEW_NAV only when syncNav is
+     * enabled and the URL actually moved since the last report.
+     */
+    function reportUrlIfChanged(): void {
+      if (!syncNav || deviceId === null) return;
+      const url = window.location.href;
+      if (url === lastReportedUrl) return;
+      lastReportedUrl = url;
+      postToTop({ type: FRAME_NAV, deviceId, url });
+    }
+
+    /** Fallback detector: after any click, give SPA routers a tick to settle. */
+    function schedulePostClickCheck(): void {
+      setTimeout(() => {
+        requestAnimationFrame(() => reportUrlIfChanged());
+      }, 0);
+    }
+
+    function onAnchorClick(event: MouseEvent): void {
+      if (!syncNav || deviceId === null) return;
+      if (event.defaultPrevented || event.button !== 0) return;
+      // Ignore modified clicks (open in new tab / window / selection).
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const target = event.target;
+      const anchor = target instanceof Element ? target.closest('a[href]') : null;
+      if (!(anchor instanceof HTMLAnchorElement)) return;
+      if (anchor.hasAttribute('download')) return;
+      // _blank / _parent / _top navigations are handled by the browser itself.
+      if ((anchor.getAttribute('target') ?? '_self') !== '_self') return;
+      const href = anchor.href; // absolute, resolved against the document
+      if (!NAV_ALLOWED_SCHEME_RE.test(href)) return; // javascript:, mailto:, tel:, data:, …
+      // The intercepted click owns this URL: record it so the post-click /
+      // currententrychange detectors do not re-report the same URL.
+      lastReportedUrl = href;
+      postToTop({ type: FRAME_NAV, deviceId, url: href });
+    }
+
+    function applyRemoteScroll(ratioX: number, ratioY: number): void {
+      // Arm the echo guard BEFORE scrolling so the programmatic scroll never
+      // broadcasts back and causes jitter or feedback loops.
+      suppressScrollUntil = nextSuppressUntil(performance.now());
+      window.scrollTo({
+        left: fromScrollRatio(ratioX, maxScrollX()),
+        top: fromScrollRatio(ratioY, maxScrollY()),
+        behavior: 'instant',
+      });
+    }
+
+    /** Idempotent: attach scroll/navigation listeners once INIT arrives. */
+    function activate(): void {
+      if (listenersActive) return;
+      listenersActive = true;
+      window.addEventListener('scroll', onScroll, { passive: true });
+      const navigation = getNavigationApi();
+      if (navigation) {
+        // Primary SPA detector — observes MAIN-world router calls too.
+        navigation.addEventListener('currententrychange', reportUrlIfChanged);
+      } else {
+        // Safe fallback when the Navigation API is unavailable.
+        window.addEventListener('popstate', reportUrlIfChanged);
+        window.addEventListener('hashchange', reportUrlIfChanged);
+        document.addEventListener('click', schedulePostClickCheck, { capture: true });
+      }
+      document.addEventListener('click', onAnchorClick, true);
+      // bfcache restores keep this document alive — re-introduce ourselves.
+      window.addEventListener('pageshow', (event) => {
+        if (event.persisted) reportReady();
+      });
+    }
+
+    reportReady();
+
+    window.addEventListener('message', (event) => {
+      if (event.origin !== extensionOrigin) return;
+      if (event.source !== topWindow) return;
+      const data: unknown = event.data;
+      if (!isViewerSyncMessage(data)) return;
+      switch (data.type) {
+        case FRAME_INIT:
+          deviceId = data.deviceId;
+          syncScroll = data.syncScroll;
+          syncNav = data.syncNav;
+          activate();
+          return;
+        case FRAME_CONFIG:
+          syncScroll = data.syncScroll;
+          syncNav = data.syncNav;
+          return;
+        case FRAME_APPLY_SCROLL:
+          applyRemoteScroll(data.ratioX, data.ratioY);
+          return;
+      }
+    });
+  },
+});

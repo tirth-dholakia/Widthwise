@@ -1,0 +1,228 @@
+import type { DeviceCategory, DevicePreset } from '../types/device';
+import { computeClipBox } from '../utils/scaling';
+import { el } from './dom';
+import { createIcon, type IconName } from './icons';
+
+/**
+ * Deliberately omits allow-top-navigation so page frame-busters cannot escape.
+ */
+const IFRAME_SANDBOX = 'allow-scripts allow-same-origin allow-forms allow-popups';
+
+const CATEGORY_ICONS: Record<DeviceCategory, IconName> = {
+  mobile: 'smartphone',
+  tablet: 'tablet',
+  desktop: 'desktop_windows',
+};
+
+const CATEGORY_LABELS: Record<DeviceCategory, string> = {
+  mobile: 'Mobile device',
+  tablet: 'Tablet',
+  desktop: 'Desktop',
+};
+
+export interface DeviceCardHandlers {
+  onRename(name: string): void;
+  onResize(width: number, height: number): void;
+  onRotate(): void;
+  onScreenshot(): void;
+  onCopyScreenshot(): void;
+  onRemove(): void;
+}
+
+export interface DeviceCard {
+  el: HTMLElement;
+  /** Sync header inputs + clip box after the device object changed. */
+  update(device: DevicePreset): void;
+  /** zoom is a fraction (0.25–1). Updates styles in place — frames never reload. */
+  setZoom(zoom: number): void;
+  /** '' clears the frame and shows a placeholder; otherwise (re)navigates. */
+  setUrl(url: string): void;
+  /** Re-navigates the frame to its current URL. */
+  reload(): void;
+  /** Post a sync message into this card's iframe contentWindow. */
+  postMessage(message: unknown): void;
+  /** True when `source` is this card's iframe contentWindow. */
+  hasSource(source: MessageEventSource | null): boolean;
+  /** The iframe clip container — the capture rect for per-device screenshots. */
+  getClipElement(): HTMLElement;
+  /** Enable/disable this card's screenshot control while a capture runs. */
+  setCaptureBusy(busy: boolean): void;
+}
+
+/**
+ * One device viewport card.
+ *
+ * True media-query scaling: the <iframe> is rendered at the exact device
+ * width × height while the clipping box is sized to (width × zoom) ×
+ * (height × zoom) and the frame is transform: scale(zoom) — so CSS
+ * @media queries and matchMedia() evaluate against the real device width.
+ */
+export function createDeviceCard(
+  device: DevicePreset,
+  zoom: number,
+  handlers: DeviceCardHandlers,
+): DeviceCard {
+  let currentZoom = zoom;
+  let currentUrl = '';
+
+  const card = el('article', 'card w-fit');
+
+  // ── Header ────────────────────────────────────────────────────────────────
+  const header = el(
+    'header',
+    'flex h-9 items-center gap-1 border-b border-zinc-300 bg-white px-1.5 dark:border-zinc-700 dark:bg-zinc-900',
+  );
+
+  const badge = el(
+    'span',
+    'flex h-5 w-5 shrink-0 items-center justify-center text-zinc-400 dark:text-zinc-500',
+  );
+  badge.setAttribute('aria-hidden', 'true');
+  function renderBadge(category: DeviceCategory): void {
+    badge.replaceChildren(createIcon(CATEGORY_ICONS[category], 'h-4 w-4'));
+    badge.title = CATEGORY_LABELS[category];
+  }
+
+  const nameInput = el(
+    'input',
+    'w-24 min-w-0 flex-1 rounded-sm border border-transparent bg-transparent px-1 text-xs font-medium text-zinc-800 hover:border-zinc-300 focus:border-zinc-400 focus:bg-white focus:outline-none dark:text-zinc-100 dark:hover:border-zinc-700 dark:focus:border-zinc-600 dark:focus:bg-zinc-900',
+  );
+  nameInput.type = 'text';
+  nameInput.spellcheck = false;
+  nameInput.value = device.name;
+  nameInput.setAttribute('aria-label', 'Device name');
+  nameInput.addEventListener('change', () => handlers.onRename(nameInput.value));
+
+  function sizeNumberInput(value: number, label: string): HTMLInputElement {
+    const input = el('input', 'field size-input w-14 text-center');
+    input.type = 'number';
+    input.min = '100';
+    input.max = '4096';
+    input.step = '1';
+    input.value = String(value);
+    input.title = label;
+    input.setAttribute('aria-label', label);
+    return input;
+  }
+
+  const widthInput = sizeNumberInput(device.width, 'Width (px)');
+  const heightInput = sizeNumberInput(device.height, 'Height (px)');
+  const times = el('span', 'px-0.5 text-xs text-zinc-400 dark:text-zinc-500', '×');
+  const sizeWrap = el('div', 'flex shrink-0 items-center gap-0.5');
+  sizeWrap.append(widthInput, times, heightInput);
+
+  function commitSize(): void {
+    const width = Number(widthInput.value);
+    const height = Number(heightInput.value);
+    handlers.onResize(
+      Number.isFinite(width) ? width : device.width,
+      Number.isFinite(height) ? height : device.height,
+    );
+  }
+  widthInput.addEventListener('change', commitSize);
+  heightInput.addEventListener('change', commitSize);
+
+  function iconButton(icon: IconName, title: string, onClick: () => void): HTMLButtonElement {
+    const button = el('button', 'icon-btn');
+    button.type = 'button';
+    button.title = title;
+    button.setAttribute('aria-label', title);
+    button.append(createIcon(icon));
+    button.addEventListener('click', onClick);
+    return button;
+  }
+
+  const rotateBtn = iconButton('rotate_right', 'Rotate (swap width and height)', () =>
+    handlers.onRotate(),
+  );
+  const screenshotBtn = iconButton('photo_camera', 'Capture device PNG', () => handlers.onScreenshot());
+  const copyBtn = iconButton('content_copy', 'Copy device PNG to clipboard', () => handlers.onCopyScreenshot());
+  const removeBtn = iconButton('close', 'Remove device', () => handlers.onRemove());
+
+  header.append(badge, nameInput, sizeWrap, rotateBtn, screenshotBtn, copyBtn, removeBtn);
+
+  // ── Scaled viewport ───────────────────────────────────────────────────────
+  const body = el('div', 'canvas-grid bg-zinc-100 p-3 dark:bg-zinc-950');
+  const clip = el('div', 'overflow-hidden rounded-sm border border-zinc-400/60 dark:border-zinc-700');
+  const frame = document.createElement('iframe');
+  frame.className = 'block origin-top-left border-0 bg-white';
+  frame.setAttribute('sandbox', IFRAME_SANDBOX);
+  frame.setAttribute('loading', 'eager');
+  frame.setAttribute('title', `Preview — ${device.name}`);
+  const placeholder = el(
+    'div',
+    'flex items-center justify-center text-xs text-zinc-400 dark:text-zinc-500',
+    'No URL loaded',
+  );
+  clip.append(placeholder);
+  body.append(clip);
+  card.append(header, body);
+
+  function layout(): void {
+    const box = computeClipBox(device, currentZoom);
+    clip.style.width = `${box.width}px`;
+    clip.style.height = `${box.height}px`;
+    // The iframe keeps the TRUE device size; only the visual scale changes.
+    frame.style.width = `${device.width}px`;
+    frame.style.height = `${device.height}px`;
+    frame.style.transform = `scale(${currentZoom})`;
+    placeholder.style.width = `${box.width}px`;
+    placeholder.style.height = `${box.height}px`;
+  }
+
+  const api: DeviceCard = {
+    el: card,
+    update(next) {
+      nameInput.value = next.name;
+      widthInput.value = String(next.width);
+      heightInput.value = String(next.height);
+      renderBadge(next.category ?? 'desktop');
+      frame.setAttribute('title', `Preview — ${next.name}`);
+      layout();
+    },
+    setZoom(zoomValue) {
+      currentZoom = zoomValue;
+      layout();
+    },
+    setUrl(url) {
+      currentUrl = url;
+      if (url) {
+        placeholder.remove();
+        if (frame.parentElement !== clip) clip.append(frame);
+        frame.setAttribute('src', url);
+      } else {
+        frame.removeAttribute('src');
+        frame.remove();
+        if (placeholder.parentElement !== clip) clip.append(placeholder);
+      }
+    },
+    reload() {
+      if (!currentUrl) return;
+      // Reassigning src (even with an identical value) re-navigates the frame.
+      frame.setAttribute('src', currentUrl);
+    },
+    postMessage(message) {
+      // '*' is safe: sync messages carry no secrets, and the receiving content
+      // script authenticates every message (origin === extension origin and
+      // source === window.top) before acting on it.
+      frame.contentWindow?.postMessage(message, '*');
+    },
+    hasSource(source) {
+      return frame.contentWindow !== null && frame.contentWindow === source;
+    },
+    getClipElement() {
+      return clip;
+    },
+    setCaptureBusy(busy) {
+      screenshotBtn.disabled = busy;
+      copyBtn.disabled = busy;
+    },
+  };
+
+  const reloadBtn = iconButton('refresh', 'Reload this frame', () => api.reload());
+  header.insertBefore(reloadBtn, removeBtn);
+
+  renderBadge(device.category ?? 'desktop');
+  layout();
+  return api;
+}

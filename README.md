@@ -1,0 +1,110 @@
+# Resporeview
+
+Preview and test any webpage across **mobile, tablet, and desktop breakpoints side-by-side** in a single dedicated workspace tab. Manifest V3 Chrome extension built with **WXT**, vanilla **TypeScript** (strict), and **Tailwind CSS v4**.
+
+## Features
+
+### Core viewer
+- **Toolbar click → viewer tab.** The active page's URL is passed to `viewer.html` (restricted `chrome://` / `edge://` pages fall back to an empty state).
+- **Frame-unblocking DNR rules.** A session-scoped `declarativeNetRequest` rule (id = viewer tab id) removes `x-frame-options`, `frame-options`, and `content-security-policy` from `sub_frame` requests **only inside viewer tabs**, and is removed when the tab closes. The viewer re-confirms its rule via an `ENSURE_VIEWER_RULES` message before pointing any iframe at a page.
+- **True media-query scaling.** Each `<iframe>` renders at the exact device `width × height` inside a clipping box of `(width × zoom) × (height × zoom)` with `transform: scale(zoom)` — so `@media` queries and `matchMedia()` always evaluate against the true device width.
+- **Frame-buster protection.** iframes use `sandbox="allow-scripts allow-same-origin allow-forms allow-popups"` — `allow-top-navigation` is intentionally omitted.
+- **Address bar** with auto-normalization (prepends `https://`, uses `http://` for localhost/loopback, rejects `javascript:` / `data:` / `chrome://` / non-http(s) schemes) and Enter-to-load.
+- **Device cards** with editable name + `W × H`, rotate, per-frame reload, remove, and an Add Device modal with quick-picks. Defaults: Mobile 390×844, Tablet 768×1024, Desktop 1440×900. Each card header shows a device-category badge (smartphone / tablet / desktop).
+- **Zoom** 25%–100% slider plus `100%` and `Fit` resets; **Row / Wrap** layouts; **light/dark** dot-grid canvas. All persisted in `chrome.storage.local`.
+
+### Phase 2 — sync engine
+- **Synchronized scrolling.** A per-frame content script (`entrypoints/frame-sync.content.ts`, `all_frames`, `document_idle`) broadcasts normalized scroll ratios (`scrollY / maxScrollY`) to the viewer over `window.postMessage`; the viewer applies them to every other frame. Ratios (not pixels) keep mobile and desktop viewports proportionally aligned. Programmatic scrolls are echo-suppressed (100 ms guard armed *before* `scrollTo`) so there are no feedback loops.
+- **Synchronized navigation.** Link clicks (ignoring modified clicks, `download`, non-http(s) schemes, non-`_self` targets), SPA `history.pushState` / `replaceState` (patched), `popstate`, `hashchange`, and bfcache restores report the new URL; the viewer updates the URL bar and navigates all *other* frames without reloading the originating one. Same-URL READY storms are absorbed by an equality check plus an 800 ms navigation cooldown.
+- **Mobile UA emulation (MV3-safe hybrid).**
+  - *Layer A:* the tab-scoped session DNR rule optionally sets `User-Agent` (Pixel / Android Chrome), `Sec-CH-UA`, `Sec-CH-UA-Mobile: ?1`, and `Sec-CH-UA-Platform: "Android"` across `sub_frame`, `xmlhttprequest`, `script`, `stylesheet`, and `image` requests. (`RuleCondition` supports `tabIds`, not `frameIds` — no `chrome.debugger`, no debugging infobar.)
+  - *Layer B:* devices carry a `category: 'mobile' | 'tablet' | 'desktop'`; Phase 1 stored devices migrate automatically with an inferred category.
+- **Top-bar toggles** for Sync Scroll (default on), Sync Nav (default on), and Mobile UA (default off) with `aria-pressed` state; toggling sync flags broadcasts `RESPOREVIEW_CONFIG` to mounted frames **without reloading them**; toggling Mobile UA updates the session rule (awaited) and then reloads the frames.
+
+### Phase 3 — PNG screenshot capture
+- **Per-device capture** (`photo_camera` button on every card header): scrolls the device's iframe clip container into view, waits two rAF ticks, captures the visible tab via the background worker, crops exactly the rendered webpage viewport (card chrome excluded), and downloads `resporeview-<host>-<device>-<W>x<H>-<timestamp>.png`.
+- **Full-canvas capture** (`photo_camera` button in the topbar): plans ordered scroll stops over the scrollable canvas (`planCanvasTiles`), scrolls tile by tile, composites every visible crop at its content offset on an offscreen canvas at DPR scale, restores the original scroll position (even on failure), and downloads `resporeview-<host>-canvas-<timestamp>.png`.
+- **MV3-safe pixels only.** Cross-origin frames are captured with `browser.tabs.captureVisibleTab` from the background worker (sender-validated, `format: 'png'`) — no html2canvas/foreignObject, no `chrome.debugger`. Works with the existing `tabs` + `<all_urls>` permissions; downloads go through `canvas.toBlob('image/png')` + `<a download>` (no `downloads` permission).
+- **Quota-safe.** Chrome allows 2 captures/second, so multi-tile captures space calls ≥550 ms apart — a stitch is never rejected mid-way.
+- **HiDPI-accurate.** All crop rectangles are multiplied by `devicePixelRatio`, rounded, and clamped to the captured bitmap's real dimensions; the stitched canvas is built at DPR scale so output stays sharp.
+- **Feedback & safety.** Re-entrancy lock (one capture at a time), capture buttons disabled while running, and a flat bottom-right toast showing progress (`Capturing tile 2 of 4…`), warnings (canvas beyond the 25-tile cap → partial capture), errors, and the saved filename. The toast is hidden during each actual capture so it never bakes into the PNG.
+- **Pure logic** in `src/utils/screenshot.ts`: `computeCropRect` (viewport intersection + DPR + clamping), `planCanvasTiles` (row-major stops, edge-aligned final tiles, 25-tile cap), `buildScreenshotFilename` (filesystem-safe slugs).
+
+### Phase 4 — clipboard, presets JSON, keyboard shortcuts
+- **Copy screenshot to clipboard.** Both capture flows accept an output mode (`'download' | 'clipboard'`); clipboard mode writes the final PNG via `navigator.clipboard.write([new ClipboardItem({'image/png': blob})])` — no `clipboardWrite` permission needed in focused `chrome-extension://` pages. Failures (lost focus, denied access) surface as a clear toast that points at the download action — never silent.
+  - Per-device: a `content_copy` button next to the camera on every card header.
+  - Full canvas: **Shift+Click** the topbar camera (tooltip documents both actions) or **Shift+C**.
+  - Confirmation toasts: `Copied <device> PNG to clipboard` / `Copied canvas PNG to clipboard`.
+- **Device preset JSON import/export** (`src/utils/presets.ts` + `src/ui/presets-dialog.ts`).
+  - Versioned envelope: `{ schema: 'resporeview.presets', version: 1, exportedAt: ISO-8601, devices: [{ name, width, height, category }] }`; export downloads `resporeview-presets-<timestamp>.json`.
+  - Strict import validation: exact types, whole pixels within 100–4096, known categories, ≤100 devices — the whole file is rejected with a specific message (including the offending device index) if anything is malformed.
+  - The dialog offers file picking, a validation status line, and **Merge** (append non-duplicates; duplicates = same name case-insensitively + exact size) or **Replace** (overwrite the device list), both persisted and reflected live in the canvas.
+- **Keyboard shortcuts** (`src/utils/shortcuts.ts`): **Shift+S** canvas capture (download), **Shift+C** canvas to clipboard, **R** reload all, **F** fit zoom, **L** row/wrap, **T** theme, **U** mobile UA, **P** presets, **?** cheat sheet. Matching is pure and guarded: ignored while typing in inputs/textareas/selects/contenteditable, and when Ctrl/Alt/Meta is held (browser shortcuts win); plain shortcuts refuse Shift. A compact cheat-sheet dialog (`?` or the `keyboard` topbar button) lists everything; shortcuts are disabled while a capture runs or a dialog is open.
+- **Bundled icons.** Google Material Symbols Sharp SVGs are generated into `src/ui/icons.gen.ts` — no external font/CDN requests (MV3 compliant). All DOM is built with `createElement`/`textContent`; user-supplied URLs and names never touch `innerHTML`.
+
+## Commands
+
+```bash
+npm install        # install deps + wxt prepare (type generation)
+npm run dev        # dev mode with HMR
+npm run build      # production build → .output/chrome-mv3
+npm run test       # Vitest unit tests (pure logic)
+npm run compile    # wxt prepare + tsc --noEmit
+```
+
+## Load in Chrome
+
+1. `npm run build`
+2. Open `chrome://extensions` → enable **Developer mode** → **Load unpacked**
+3. Select the `.output/chrome-mv3` folder
+
+## Structure
+
+| Path | Purpose |
+| --- | --- |
+| `entrypoints/background.ts` | Action click → viewer tab; session DNR rules (unframe + mobile UA); `ENSURE_VIEWER_RULES` handler; cleanup on `tabs.onRemoved` |
+| `entrypoints/frame-sync.content.ts` | Cross-frame sync engine: scroll/nav reporting + apply/config handling over `postMessage` (exits in top-level windows) |
+| `entrypoints/viewer/` | Workspace page (`index.html`, `main.ts`, `style.css`) |
+| `src/types/` | Shared `DevicePreset` / `DeviceCategory` / `ViewerSettings` / message contracts |
+| `src/utils/url.ts` | URL validation & normalization (pure) |
+| `src/utils/scaling.ts` | Zoom clamp, clip-box math, rotation, fit-to-width (pure) |
+| `src/utils/sync.ts` | Scroll ratio math, echo suppression, nav dedupe, message type guards (pure) |
+| `src/utils/screenshot.ts` | Crop rect math, canvas tile planning, screenshot filenames (pure) |
+| `src/utils/presets.ts` | Preset export envelope, strict import validation, merge logic (pure) |
+| `src/utils/shortcuts.ts` | Keyboard shortcut table, input-focus guards, matcher (pure) |
+| `src/utils/device.ts` | Device ids/clamps/categories/migration + form parsing (pure) |
+| `src/utils/settings.ts` | Settings normalization & Phase 1 → Phase 2 migration (pure) |
+| `src/rules/dnr.ts` | DNR session-rule builders: unframe + mobile UA headers (pure) |
+| `src/storage/devices.ts` | `chrome.storage.local` persistence via `@wxt-dev/storage` |
+| `src/ui/` | Topbar (sync toggles, capture/copy, presets, help), device card (badge, screenshot + copy buttons, frame bridge), capture engine, toasts, presets & help dialogs, add-device dialog, icons (DOM-API only) |
+| `tests/` + `src/utils/*.test.ts` | Vitest unit tests: URL, scaling/rotation, sync math + guards, DNR payloads, device migration, settings migration, screenshot geometry/filenames, preset schema/merge, shortcut matching |
+| `scripts/` | `gen-icons.mjs` (PNG writer), `fetch-icons.mjs` (Material Symbols codegen) |
+
+### Sync protocol
+
+```
+frame → viewer: RESPOREVIEW_READY {url}          RESPOREVIEW_SCROLL {deviceId, ratioX, ratioY}
+                RESPOREVIEW_NAV {deviceId, url}
+viewer → frame: RESPOREVIEW_INIT {deviceId, syncScroll, syncNav}
+                RESPOREVIEW_APPLY_SCROLL {ratioX, ratioY}
+                RESPOREVIEW_CONFIG {syncScroll, syncNav}
+```
+
+Every message is authenticated on both sides: frames only accept messages from `window.top` with the extension's own origin; the viewer only accepts messages whose `event.source` is one of its mounted iframe `contentWindow`s.
+
+## Manual verification checklist
+
+1. **Load:** `chrome://extensions` → Load unpacked → `.output/chrome-mv3`; no errors; no new permissions requested beyond Phase 1/2.
+2. **Per-device capture:** click the camera button on a device card → the card scrolls into view, a PNG downloads as `resporeview-<host>-<device>-<W>x<H>-<timestamp>.png`; the image shows exactly the rendered webpage viewport — card header controls and surrounding dot-grid are excluded.
+3. **HiDPI sharpness:** set browser zoom (Ctrl +) or use a HiDPI display → the exported PNG's pixel size scales with `devicePixelRatio` and text stays crisp (crops are DPR-scaled and clamped correctly).
+4. **Partial visibility:** shrink the window so a tall card is cut off by the viewport edge → the capture contains only the visible portion (no blank/undefined pixels).
+5. **Full-canvas stitching:** with the three default devices at 100% zoom, click the topbar camera → the canvas scrolls through its tiles with a `Capturing tile N of M…` toast; the stitched PNG covers the whole canvas below the topbar (topbar itself excluded), with no duplicated or missing bands; the canvas returns to its original scroll position afterwards — also after a failure.
+6. **Quota-safe throttling:** watch the background service-worker console during a multi-tile capture — no `MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND` errors; tiles arrive ≥550 ms apart (progress toast advances at that cadence).
+7. **Toast hygiene:** open the stitched PNG — the progress toast is *not* baked into any tile (feedback is hidden during each actual capture).
+8. **Tile cap:** with many/large devices (Wrap layout), if the plan exceeds 25 tiles a warning toast appears and the capture covers the first 25 tiles only, without freezing.
+9. **Re-entrancy:** double-click a capture button or click device + canvas together → only one capture runs; all capture buttons appear disabled (dimmed) until it finishes.
+10. **Keep the viewer tab focused during captures** — `captureVisibleTab` grabs the window's active tab, so switching tabs mid-capture would capture the wrong page; focus is also required for clipboard writes.
+11. **Clipboard copy:** click the copy button on a device card → `Copied <device> PNG to clipboard`, and pasting into any image editor shows the device viewport; Shift+Click the topbar camera (or press Shift+C) → `Copied canvas PNG to clipboard` with the stitched canvas. While a multi-tile clipboard capture runs, keep the tab focused — losing focus produces a clear `Clipboard write failed …` toast suggesting the download action instead.
+12. **Presets export/import:** open the presets dialog (tune icon or `P`) → Export JSON → `resporeview-presets-<timestamp>.json` with the exact v1 envelope; edit it (rename a device, add one, corrupt a width) → Import → valid files show a green count with Merge/Replace enabled, corrupt files show a specific red error (including the device index); Merge adds only non-duplicates (`Merged N new device(s), skipped M duplicate(s)`), Replace overwrites the list — both persist across viewer restarts.
+13. **Keyboard shortcuts:** press `?` (or the keyboard icon) → cheat-sheet dialog; `R` reloads all frames, `F` fits, `L`/`T`/`U` toggle layout/theme/UA, `Shift+S`/`Shift+C` capture; typing in the URL bar or a device-name field never triggers shortcuts; Ctrl/Cmd combos are left to the browser; shortcuts are inert during captures and while a dialog is open.
+14. **Phase 1–3 regressions:** zoom/Fit/Row-Wrap/theme, sync scroll + nav, Mobile UA, per-device/canvas downloads, URL-bar normalization, restricted-page empty state, and session-rule cleanup all still work.
