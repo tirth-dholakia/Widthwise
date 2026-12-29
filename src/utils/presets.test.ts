@@ -9,7 +9,7 @@ describe('buildPresetExport', () => {
       createDevice('Legacy', 1000, 800), // no explicit category → inferred
     ];
     const payload = buildPresetExport(devices, new Date('2026-11-30T09:05:03.000Z'));
-    expect(payload.schema).toBe('resporeview.presets');
+    expect(payload.schema).toBe('widthwise.presets');
     expect(payload.version).toBe(1);
     expect(payload.exportedAt).toBe('2026-11-30T09:05:03.000Z');
     expect(payload.devices).toEqual([
@@ -33,7 +33,7 @@ describe('buildPresetExport', () => {
 
 describe('parsePresetImport', () => {
   const validEnvelope = {
-    schema: 'resporeview.presets',
+    schema: 'widthwise.presets',
     version: 1,
     exportedAt: '2026-11-30T09:05:03.000Z',
     devices: [{ name: 'Mobile', width: 390, height: 844, category: 'mobile' }],
@@ -55,6 +55,11 @@ describe('parsePresetImport', () => {
     expect(arrayResult.ok).toBe(false);
   });
 
+  it('still imports files exported under the old project name', () => {
+    const result = parsePresetImport(JSON.stringify({ ...validEnvelope, schema: 'resporeview.presets' }));
+    expect(result.ok).toBe(true);
+  });
+
   it('rejects wrong schema and wrong version', () => {
     const wrongSchema = { ...validEnvelope, schema: 'something.else' };
     expect(parsePresetImport(JSON.stringify(wrongSchema)).ok).toBe(false);
@@ -69,7 +74,7 @@ describe('parsePresetImport', () => {
     const badDate = { ...validEnvelope, exportedAt: 'yesterday' };
     expect(parsePresetImport(JSON.stringify(badDate)).ok).toBe(false);
 
-    const missingDevices = { schema: 'resporeview.presets', version: 1, exportedAt: '2026-11-30T00:00:00.000Z' };
+    const missingDevices = { schema: 'widthwise.presets', version: 1, exportedAt: '2026-11-30T00:00:00.000Z' };
     expect(parsePresetImport(JSON.stringify(missingDevices)).ok).toBe(false);
   });
 

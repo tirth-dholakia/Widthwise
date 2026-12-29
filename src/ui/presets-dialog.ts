@@ -46,7 +46,7 @@ export function openPresetsDialog(callbacks: PresetsDialogCallbacks): void {
   const importSection = el('div');
   importSection.append(
     el('p', 'mb-1 text-xs font-medium text-zinc-500 dark:text-zinc-400', 'Import'),
-    el('p', 'mb-2 text-xs text-zinc-500 dark:text-zinc-400', 'Load a Resporeview presets JSON file (v1 schema).'),
+    el('p', 'mb-2 text-xs text-zinc-500 dark:text-zinc-400', 'Load a Widthwise presets JSON file (v1 schema).'),
   );
 
   const fileInput = el(

@@ -186,18 +186,18 @@ export function formatTimestamp(now: Date): string {
 
 /**
  * Filesystem-safe lowercase PNG filenames:
- * - device: `resporeview-<host>-<device-slug>-<W>x<H>-<YYYYMMDD-HHmmss>.png`
- * - canvas: `resporeview-<host>-canvas-<YYYYMMDD-HHmmss>.png`
+ * - device: `widthwise-<host>-<device-slug>-<W>x<H>-<YYYYMMDD-HHmmss>.png`
+ * - canvas: `widthwise-<host>-canvas-<YYYYMMDD-HHmmss>.png`
  * Falls back to `blank` (no URL) / `device` (no usable name).
  */
 export function buildScreenshotFilename(params: ScreenshotFilenameParams): string {
   const host = hostSlug(params.url) || 'blank';
   const timestamp = formatTimestamp(params.now);
   if (params.scope === 'canvas') {
-    return `resporeview-${host}-canvas-${timestamp}.png`;
+    return `widthwise-${host}-canvas-${timestamp}.png`;
   }
   const device = slugify(params.deviceName ?? '') || 'device';
   const width = Math.max(0, Math.round(params.width ?? 0));
   const height = Math.max(0, Math.round(params.height ?? 0));
-  return `resporeview-${host}-${device}-${width}x${height}-${timestamp}.png`;
+  return `widthwise-${host}-${device}-${width}x${height}-${timestamp}.png`;
 }

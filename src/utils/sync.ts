@@ -11,14 +11,14 @@ import { isOverflowResult, type OverflowResult } from './overflow';
 
 // ── Message contracts ───────────────────────────────────────────────────────
 
-export const FRAME_READY = 'RESPOREVIEW_READY' as const;
-export const FRAME_INIT = 'RESPOREVIEW_INIT' as const;
-export const FRAME_SCROLL = 'RESPOREVIEW_SCROLL' as const;
-export const FRAME_APPLY_SCROLL = 'RESPOREVIEW_APPLY_SCROLL' as const;
-export const FRAME_NAV = 'RESPOREVIEW_NAV' as const;
-export const FRAME_CONFIG = 'RESPOREVIEW_CONFIG' as const;
-export const FRAME_OVERFLOW = 'RESPOREVIEW_OVERFLOW' as const;
-export const FRAME_SHOW_OVERFLOW = 'RESPOREVIEW_SHOW_OVERFLOW' as const;
+export const FRAME_READY = 'WIDTHWISE_READY' as const;
+export const FRAME_INIT = 'WIDTHWISE_INIT' as const;
+export const FRAME_SCROLL = 'WIDTHWISE_SCROLL' as const;
+export const FRAME_APPLY_SCROLL = 'WIDTHWISE_APPLY_SCROLL' as const;
+export const FRAME_NAV = 'WIDTHWISE_NAV' as const;
+export const FRAME_CONFIG = 'WIDTHWISE_CONFIG' as const;
+export const FRAME_OVERFLOW = 'WIDTHWISE_OVERFLOW' as const;
+export const FRAME_SHOW_OVERFLOW = 'WIDTHWISE_SHOW_OVERFLOW' as const;
 
 /** Per-device settings a frame needs; sent with INIT and on every change. */
 export interface FrameSettings {

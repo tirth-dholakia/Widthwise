@@ -3,8 +3,8 @@ import { defineConfig } from 'wxt';
 
 export default defineConfig({
   manifest: {
-    name: 'Resporeview',
-    short_name: 'Resporeview',
+    name: 'Widthwise',
+    short_name: 'Widthwise',
     description:
       'Preview and test any webpage across mobile, tablet, and desktop breakpoints side-by-side in a single tab.',
     version: '0.1.0',
@@ -15,7 +15,7 @@ export default defineConfig({
       128: '/icon/128.png',
     },
     action: {
-      default_title: 'Open in Resporeview',
+      default_title: 'Open in Widthwise',
       default_icon: {
         16: '/icon/16.png',
         32: '/icon/32.png',

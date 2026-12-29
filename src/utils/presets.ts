@@ -12,29 +12,31 @@ import {
   MIN_DEVICE_SIZE,
 } from './device';
 
-export const PRESET_SCHEMA = 'resporeview.presets' as const;
+export const PRESET_SCHEMA = 'widthwise.presets' as const;
+/** Files exported before the project was renamed still import. */
+const LEGACY_PRESET_SCHEMA = 'resporeview.presets';
 export const PRESET_VERSION = 1 as const;
 
 /** Safety cap: refuse absurdly large imports instead of freezing the UI. */
 export const MAX_IMPORT_DEVICES = 100;
 
-export interface ResporeviewPresetDevice {
+export interface WidthwisePresetDevice {
   name: string;
   width: number;
   height: number;
   category: DeviceCategory;
 }
 
-export interface ResporeviewPresetExport {
+export interface WidthwisePresetExport {
   schema: typeof PRESET_SCHEMA;
   version: typeof PRESET_VERSION;
   /** ISO-8601 timestamp of the export. */
   exportedAt: string;
-  devices: ResporeviewPresetDevice[];
+  devices: WidthwisePresetDevice[];
 }
 
 /** Build a versioned export envelope from the current device list. */
-export function buildPresetExport(devices: DevicePreset[], now: Date = new Date()): ResporeviewPresetExport {
+export function buildPresetExport(devices: DevicePreset[], now: Date = new Date()): WidthwisePresetExport {
   return {
     schema: PRESET_SCHEMA,
     version: PRESET_VERSION,
@@ -100,11 +102,11 @@ export function parsePresetImport(json: string): PresetParseResult {
     return { ok: false, message: 'That file is not valid JSON.' };
   }
   if (typeof value !== 'object' || value === null) {
-    return { ok: false, message: 'Expected a JSON object with a "resporeview.presets" envelope.' };
+    return { ok: false, message: 'Expected a JSON object with a "widthwise.presets" envelope.' };
   }
   const envelope = value as Record<string, unknown>;
-  if (envelope.schema !== PRESET_SCHEMA) {
-    return { ok: false, message: 'Not a Resporeview presets file (missing schema "resporeview.presets").' };
+  if (envelope.schema !== PRESET_SCHEMA && envelope.schema !== LEGACY_PRESET_SCHEMA) {
+    return { ok: false, message: 'Not a Widthwise presets file (missing schema "widthwise.presets").' };
   }
   if (envelope.version !== PRESET_VERSION) {
     return { ok: false, message: `Unsupported schema version: ${String(envelope.version)}. Expected ${PRESET_VERSION}.` };

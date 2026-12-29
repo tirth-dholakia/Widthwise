@@ -1,4 +1,4 @@
-# Resporeview
+# Widthwise
 
 Preview and test any webpage across **mobile, tablet, and desktop breakpoints side-by-side** in a single dedicated workspace tab. Manifest V3 Chrome extension built with **WXT**, vanilla **TypeScript** (strict), and **Tailwind CSS v4**.
 
@@ -19,11 +19,11 @@ Preview and test any webpage across **mobile, tablet, and desktop breakpoints si
 - **Mobile UA emulation (MV3-safe hybrid).**
   - *Layer A:* the tab-scoped session DNR rule optionally sets `User-Agent` (Pixel / Android Chrome), `Sec-CH-UA`, `Sec-CH-UA-Mobile: ?1`, and `Sec-CH-UA-Platform: "Android"` across `sub_frame`, `xmlhttprequest`, `script`, `stylesheet`, and `image` requests. (`RuleCondition` supports `tabIds`, not `frameIds` — no `chrome.debugger`, no debugging infobar.) Only request headers change: page scripts that read `navigator.userAgent` still see the desktop browser.
   - *Layer B:* devices carry a `category: 'mobile' | 'tablet' | 'desktop'`; Phase 1 stored devices migrate automatically with an inferred category.
-- **Top-bar toggles** for Sync Scroll (default on), Sync Nav (default on), and Mobile UA (default off) with `aria-pressed` state; toggling sync flags broadcasts `RESPOREVIEW_CONFIG` to mounted frames **without reloading them**; toggling Mobile UA updates the session rule (awaited) and then reloads the frames.
+- **Top-bar toggles** for Sync Scroll (default on), Sync Nav (default on), and Mobile UA (default off) with `aria-pressed` state; toggling sync flags broadcasts `WIDTHWISE_CONFIG` to mounted frames **without reloading them**; toggling Mobile UA updates the session rule (awaited) and then reloads the frames.
 
 ### Phase 3 — PNG screenshot capture
-- **Per-device capture** (`photo_camera` button on every card header): scrolls the device's iframe clip container into view, waits two rAF ticks, captures the visible tab via the background worker, crops exactly the rendered webpage viewport (card chrome excluded), and downloads `resporeview-<host>-<device>-<W>x<H>-<timestamp>.png`.
-- **Full-canvas capture** (`photo_camera` button in the topbar): plans ordered scroll stops over the scrollable canvas (`planCanvasTiles`), scrolls tile by tile, composites every visible crop at its content offset on an offscreen canvas at DPR scale, restores the original scroll position (even on failure), and downloads `resporeview-<host>-canvas-<timestamp>.png`.
+- **Per-device capture** (`photo_camera` button on every card header): scrolls the device's iframe clip container into view, waits two rAF ticks, captures the visible tab via the background worker, crops exactly the rendered webpage viewport (card chrome excluded), and downloads `widthwise-<host>-<device>-<W>x<H>-<timestamp>.png`.
+- **Full-canvas capture** (`photo_camera` button in the topbar): plans ordered scroll stops over the scrollable canvas (`planCanvasTiles`), scrolls tile by tile, composites every visible crop at its content offset on an offscreen canvas at DPR scale, restores the original scroll position (even on failure), and downloads `widthwise-<host>-canvas-<timestamp>.png`.
 - **MV3-safe pixels only.** Cross-origin frames are captured with `browser.tabs.captureVisibleTab` from the background worker (sender-validated, `format: 'png'`) — no html2canvas/foreignObject, no `chrome.debugger`. Works with the existing `tabs` + `<all_urls>` permissions; downloads go through `canvas.toBlob('image/png')` + `<a download>` (no `downloads` permission).
 - **Quota-safe.** Chrome allows 2 captures/second, so multi-tile captures space calls ≥550 ms apart — a stitch is never rejected mid-way.
 - **HiDPI-accurate.** All crop rectangles are multiplied by `devicePixelRatio`, rounded, and clamped to the captured bitmap's real dimensions; the stitched canvas is built at DPR scale so output stays sharp.
@@ -36,7 +36,8 @@ Preview and test any webpage across **mobile, tablet, and desktop breakpoints si
   - Full canvas: **Shift+Click** the topbar camera (tooltip documents both actions) or **Shift+C**.
   - Confirmation toasts: `Copied <device> PNG to clipboard` / `Copied canvas PNG to clipboard`.
 - **Device preset JSON import/export** (`src/utils/presets.ts` + `src/ui/presets-dialog.ts`).
-  - Versioned envelope: `{ schema: 'resporeview.presets', version: 1, exportedAt: ISO-8601, devices: [{ name, width, height, category }] }`; export downloads `resporeview-presets-<timestamp>.json`.
+  - Versioned envelope: `{ schema: 'widthwise.presets', version: 1, exportedAt: ISO-8601, devices: [{ name, width, height, category }] }`; export downloads `widthwise-presets-<timestamp>.json`.
+  - Files exported under the project's old name (`resporeview.presets`) still import.
   - Strict import validation: exact types, whole pixels within 100–4096, known categories, ≤100 devices — the whole file is rejected with a specific message (including the offending device index) if anything is malformed.
   - The dialog offers file picking, a validation status line, and **Merge** (append non-duplicates; duplicates = same name case-insensitively + exact size) or **Replace** (overwrite the device list), both persisted and reflected live in the canvas.
 - **Keyboard shortcuts** (`src/utils/shortcuts.ts`): **Shift+S** canvas capture (download), **Shift+C** canvas to clipboard, **R** reload all, **F** fit zoom, **0** reset zoom, **L** row/wrap, **T** theme, **U** mobile UA, **S** sync scroll, **N** sync nav, **O** overflow finder, **A** add device, **P** presets, **?** cheat sheet. Matching is pure and guarded: ignored while typing in inputs/textareas/selects/contenteditable, and when Ctrl/Alt/Meta is held (browser shortcuts win); plain shortcuts refuse Shift. A compact cheat-sheet dialog (`?` or the `keyboard` topbar button) lists everything; shortcuts are disabled while a capture runs or a dialog is open.
@@ -91,13 +92,13 @@ npm run compile    # wxt prepare + tsc --noEmit
 ### Sync protocol
 
 ```
-frame → viewer: RESPOREVIEW_READY {url}          RESPOREVIEW_SCROLL {deviceId, ratioX, ratioY}
-                RESPOREVIEW_NAV {deviceId, url, userInitiated}
-                RESPOREVIEW_OVERFLOW {deviceId, pagePx, total, items: [{label, px}]}
-viewer → frame: RESPOREVIEW_INIT {deviceId, ...settings}
-                RESPOREVIEW_APPLY_SCROLL {ratioX, ratioY}
-                RESPOREVIEW_CONFIG {...settings}
-                RESPOREVIEW_SHOW_OVERFLOW {index}
+frame → viewer: WIDTHWISE_READY {url}          WIDTHWISE_SCROLL {deviceId, ratioX, ratioY}
+                WIDTHWISE_NAV {deviceId, url, userInitiated}
+                WIDTHWISE_OVERFLOW {deviceId, pagePx, total, items: [{label, px}]}
+viewer → frame: WIDTHWISE_INIT {deviceId, ...settings}
+                WIDTHWISE_APPLY_SCROLL {ratioX, ratioY}
+                WIDTHWISE_CONFIG {...settings}
+                WIDTHWISE_SHOW_OVERFLOW {index}
 settings = {syncScroll, syncNav, findOverflow, overlayScrollbars}
 ```
 
@@ -106,7 +107,7 @@ Every message is authenticated on both sides: frames only accept messages from `
 ## Manual verification checklist
 
 1. **Load:** `chrome://extensions` → Load unpacked → `.output/chrome-mv3`; no errors; no new permissions requested beyond Phase 1/2.
-2. **Per-device capture:** click the camera button on a device card → the card scrolls into view, a PNG downloads as `resporeview-<host>-<device>-<W>x<H>-<timestamp>.png`; the image shows exactly the rendered webpage viewport — card header controls and surrounding dot-grid are excluded.
+2. **Per-device capture:** click the camera button on a device card → the card scrolls into view, a PNG downloads as `widthwise-<host>-<device>-<W>x<H>-<timestamp>.png`; the image shows exactly the rendered webpage viewport — card header controls and surrounding dot-grid are excluded.
 3. **HiDPI sharpness:** set browser zoom (Ctrl +) or use a HiDPI display → the exported PNG's pixel size scales with `devicePixelRatio` and text stays crisp (crops are DPR-scaled and clamped correctly).
 4. **Partial visibility:** shrink the window so a tall card is cut off by the viewport edge → the capture contains only the visible portion (no blank/undefined pixels).
 5. **Full-canvas stitching:** with the three default devices at 100% zoom, click the topbar camera → the canvas scrolls through its tiles with a `Capturing tile N of M…` toast; the stitched PNG covers the whole canvas below the topbar (topbar itself excluded), with no duplicated or missing bands; the canvas returns to its original scroll position afterwards — also after a failure.
@@ -116,6 +117,6 @@ Every message is authenticated on both sides: frames only accept messages from `
 9. **Re-entrancy:** double-click a capture button or click device + canvas together → only one capture runs; all capture buttons appear disabled (dimmed) until it finishes.
 10. **Keep the viewer tab focused during captures** — `captureVisibleTab` grabs the window's active tab, so switching tabs mid-capture stops it with an error instead of saving the wrong page; focus is also required for clipboard writes.
 11. **Clipboard copy:** click the copy button on a device card → `Copied <device> PNG to clipboard`, and pasting into any image editor shows the device viewport; Shift+Click the topbar camera (or press Shift+C) → `Copied canvas PNG to clipboard` with the stitched canvas. While a multi-tile clipboard capture runs, keep the tab focused — losing focus produces a clear `Clipboard write failed …` toast suggesting the download action instead.
-12. **Presets export/import:** open the presets dialog (tune icon or `P`) → Export JSON → `resporeview-presets-<timestamp>.json` with the exact v1 envelope; edit it (rename a device, add one, corrupt a width) → Import → valid files show a green count with Merge/Replace enabled, corrupt files show a specific red error (including the device index); Merge adds only non-duplicates (`Merged N new device(s), skipped M duplicate(s)`), Replace overwrites the list — both persist across viewer restarts.
+12. **Presets export/import:** open the presets dialog (tune icon or `P`) → Export JSON → `widthwise-presets-<timestamp>.json` with the exact v1 envelope; edit it (rename a device, add one, corrupt a width) → Import → valid files show a green count with Merge/Replace enabled, corrupt files show a specific red error (including the device index); Merge adds only non-duplicates (`Merged N new device(s), skipped M duplicate(s)`), Replace overwrites the list — both persist across viewer restarts.
 13. **Keyboard shortcuts:** press `?` (or the keyboard icon) → cheat-sheet dialog; `R` reloads all frames, `F` fits, `L`/`T`/`U` toggle layout/theme/UA, `Shift+S`/`Shift+C` capture; typing in the URL bar or a device-name field never triggers shortcuts; Ctrl/Cmd combos are left to the browser; shortcuts are inert during captures and while a dialog is open.
 14. **Phase 1–3 regressions:** zoom/Fit/Row-Wrap/theme, sync scroll + nav, Mobile UA, per-device/canvas downloads, URL-bar normalization, restricted-page empty state, and session-rule cleanup all still work.

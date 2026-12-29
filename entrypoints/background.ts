@@ -18,14 +18,14 @@ export default defineBackground(() => {
 
   function dropViewerRules(tabId: number): void {
     browser.declarativeNetRequest.updateSessionRules({ removeRuleIds: [tabId] }).catch((error: unknown) => {
-      console.warn(`[Resporeview] failed to clean up rules for tab ${tabId}:`, error);
+      console.warn(`[Widthwise] failed to clean up rules for tab ${tabId}:`, error);
     });
   }
 
   /** captureVisibleTab shoots whichever tab is in front, so make sure it is the viewer. */
   async function assertViewerInFront(tabId: number): Promise<void> {
     const tab = await browser.tabs.get(tabId);
-    if (!tab.active) throw new Error('Keep the Resporeview tab in front while capturing.');
+    if (!tab.active) throw new Error('Keep the Widthwise tab in front while capturing.');
   }
 
   /** Checked before AND after: the user may switch tabs while the capture runs. */
@@ -50,7 +50,7 @@ export default defineBackground(() => {
         // mobileUa setting on mount via ENSURE_VIEWER_RULES.
         await ensureViewerRules(viewerTab.id, false);
       } catch (error) {
-        console.warn('[Resporeview] failed to register viewer frame rules:', error);
+        console.warn('[Widthwise] failed to register viewer frame rules:', error);
       }
     })();
   });

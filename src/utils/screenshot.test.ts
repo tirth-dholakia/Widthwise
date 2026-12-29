@@ -134,7 +134,7 @@ describe('buildScreenshotFilename', () => {
         height: 844,
         now,
       }),
-    ).toBe('resporeview-example.com-mobile-390x844-20261130-090503.png');
+    ).toBe('widthwise-example.com-mobile-390x844-20261130-090503.png');
   });
 
   it('keeps the port for localhost URLs', () => {
@@ -147,7 +147,7 @@ describe('buildScreenshotFilename', () => {
         height: 1024,
         now,
       }),
-    ).toBe('resporeview-localhost-3000-tablet-768x1024-20261130-090503.png');
+    ).toBe('widthwise-localhost-3000-tablet-768x1024-20261130-090503.png');
   });
 
   it('strips unsafe characters from device names', () => {
@@ -160,7 +160,7 @@ describe('buildScreenshotFilename', () => {
         height: 200,
         now,
       }),
-    ).toBe('resporeview-example.com-my-device-100x200-20261130-090503.png');
+    ).toBe('widthwise-example.com-my-device-100x200-20261130-090503.png');
     expect(
       buildScreenshotFilename({
         url: 'https://example.com/',
@@ -170,12 +170,12 @@ describe('buildScreenshotFilename', () => {
         height: 200,
         now,
       }),
-    ).toBe('resporeview-example.com-device-100x200-20261130-090503.png');
+    ).toBe('widthwise-example.com-device-100x200-20261130-090503.png');
   });
 
   it('falls back to blank when no URL is loaded', () => {
     expect(buildScreenshotFilename({ url: '', scope: 'canvas', now })).toBe(
-      'resporeview-blank-canvas-20261130-090503.png',
+      'widthwise-blank-canvas-20261130-090503.png',
     );
     expect(
       buildScreenshotFilename({
@@ -186,7 +186,7 @@ describe('buildScreenshotFilename', () => {
         height: 844,
         now,
       }),
-    ).toBe('resporeview-blank-mobile-390x844-20261130-090503.png');
+    ).toBe('widthwise-blank-mobile-390x844-20261130-090503.png');
   });
 
   it('builds canvas filenames without device parts', () => {
@@ -199,13 +199,13 @@ describe('buildScreenshotFilename', () => {
         height: 844,
         now,
       }),
-    ).toBe('resporeview-example.com-canvas-20261130-090503.png');
+    ).toBe('widthwise-example.com-canvas-20261130-090503.png');
   });
 
   it('zero-pads the timestamp', () => {
     expect(
       buildScreenshotFilename({ url: 'https://example.com/', scope: 'canvas', now: new Date(2026, 0, 2, 3, 4, 5) }),
-    ).toBe('resporeview-example.com-canvas-20260102-030405.png');
+    ).toBe('widthwise-example.com-canvas-20260102-030405.png');
   });
 });
 

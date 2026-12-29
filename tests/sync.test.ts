@@ -103,17 +103,17 @@ describe('navigation sync', () => {
 
 describe('isFrameSyncMessage', () => {
   it('accepts well-formed frame messages', () => {
-    expect(isFrameSyncMessage({ type: 'RESPOREVIEW_READY', url: 'https://a/' })).toBe(true);
+    expect(isFrameSyncMessage({ type: 'WIDTHWISE_READY', url: 'https://a/' })).toBe(true);
     expect(
-      isFrameSyncMessage({ type: 'RESPOREVIEW_SCROLL', deviceId: 'd1', ratioX: 0.5, ratioY: 0.25 }),
+      isFrameSyncMessage({ type: 'WIDTHWISE_SCROLL', deviceId: 'd1', ratioX: 0.5, ratioY: 0.25 }),
     ).toBe(true);
     expect(
-      isFrameSyncMessage({ type: 'RESPOREVIEW_NAV', deviceId: 'd1', url: 'https://a/', userInitiated: true }),
+      isFrameSyncMessage({ type: 'WIDTHWISE_NAV', deviceId: 'd1', url: 'https://a/', userInitiated: true }),
     ).toBe(true);
   });
 
   it('validates overflow results', () => {
-    const message = { type: 'RESPOREVIEW_OVERFLOW', deviceId: 'd1', pagePx: 9, total: 1, items: [{ label: 'a', px: 9 }] };
+    const message = { type: 'WIDTHWISE_OVERFLOW', deviceId: 'd1', pagePx: 9, total: 1, items: [{ label: 'a', px: 9 }] };
     expect(isFrameSyncMessage(message)).toBe(true);
     expect(isFrameSyncMessage({ ...message, items: 'nope' })).toBe(false);
   });
@@ -121,11 +121,11 @@ describe('isFrameSyncMessage', () => {
   it('rejects malformed payloads', () => {
     expect(isFrameSyncMessage(null)).toBe(false);
     expect(isFrameSyncMessage('nope')).toBe(false);
-    expect(isFrameSyncMessage({ type: 'RESPOREVIEW_READY' })).toBe(false);
-    expect(isFrameSyncMessage({ type: 'RESPOREVIEW_SCROLL', deviceId: 'd1', ratioX: 0.5 })).toBe(false);
-    expect(isFrameSyncMessage({ type: 'RESPOREVIEW_NAV', url: 'https://a/', userInitiated: true })).toBe(false);
-    expect(isFrameSyncMessage({ type: 'RESPOREVIEW_NAV', deviceId: 'd1', url: 'https://a/' })).toBe(false);
-    expect(isFrameSyncMessage({ type: 'RESPOREVIEW_INIT', deviceId: 'd1' })).toBe(false); // viewer → frame
+    expect(isFrameSyncMessage({ type: 'WIDTHWISE_READY' })).toBe(false);
+    expect(isFrameSyncMessage({ type: 'WIDTHWISE_SCROLL', deviceId: 'd1', ratioX: 0.5 })).toBe(false);
+    expect(isFrameSyncMessage({ type: 'WIDTHWISE_NAV', url: 'https://a/', userInitiated: true })).toBe(false);
+    expect(isFrameSyncMessage({ type: 'WIDTHWISE_NAV', deviceId: 'd1', url: 'https://a/' })).toBe(false);
+    expect(isFrameSyncMessage({ type: 'WIDTHWISE_INIT', deviceId: 'd1' })).toBe(false); // viewer → frame
     expect(isFrameSyncMessage({ type: 'SOMETHING_ELSE' })).toBe(false);
   });
 });
@@ -133,25 +133,25 @@ describe('isFrameSyncMessage', () => {
 describe('isViewerSyncMessage', () => {
   it('accepts well-formed viewer messages', () => {
     expect(
-      isViewerSyncMessage({ type: 'RESPOREVIEW_INIT', deviceId: 'd1', syncScroll: true, syncNav: false, findOverflow: false, overlayScrollbars: true }),
+      isViewerSyncMessage({ type: 'WIDTHWISE_INIT', deviceId: 'd1', syncScroll: true, syncNav: false, findOverflow: false, overlayScrollbars: true }),
     ).toBe(true);
-    expect(isViewerSyncMessage({ type: 'RESPOREVIEW_APPLY_SCROLL', ratioX: 0.5, ratioY: 0.5 })).toBe(true);
+    expect(isViewerSyncMessage({ type: 'WIDTHWISE_APPLY_SCROLL', ratioX: 0.5, ratioY: 0.5 })).toBe(true);
     expect(
-      isViewerSyncMessage({ type: 'RESPOREVIEW_CONFIG', syncScroll: true, syncNav: true, findOverflow: false, overlayScrollbars: true }),
+      isViewerSyncMessage({ type: 'WIDTHWISE_CONFIG', syncScroll: true, syncNav: true, findOverflow: false, overlayScrollbars: true }),
     ).toBe(true);
-    expect(isViewerSyncMessage({ type: 'RESPOREVIEW_SHOW_OVERFLOW', index: 0 })).toBe(true);
+    expect(isViewerSyncMessage({ type: 'WIDTHWISE_SHOW_OVERFLOW', index: 0 })).toBe(true);
   });
 
   it('rejects malformed payloads', () => {
     expect(isViewerSyncMessage(null)).toBe(false);
-    expect(isViewerSyncMessage({ type: 'RESPOREVIEW_INIT', deviceId: 'd1', syncScroll: true })).toBe(false);
-    expect(isViewerSyncMessage({ type: 'RESPOREVIEW_APPLY_SCROLL', ratioX: 0.5 })).toBe(false);
+    expect(isViewerSyncMessage({ type: 'WIDTHWISE_INIT', deviceId: 'd1', syncScroll: true })).toBe(false);
+    expect(isViewerSyncMessage({ type: 'WIDTHWISE_APPLY_SCROLL', ratioX: 0.5 })).toBe(false);
     expect(
-      isViewerSyncMessage({ type: 'RESPOREVIEW_CONFIG', syncScroll: 'yes', syncNav: true, findOverflow: false, overlayScrollbars: true }),
+      isViewerSyncMessage({ type: 'WIDTHWISE_CONFIG', syncScroll: 'yes', syncNav: true, findOverflow: false, overlayScrollbars: true }),
     ).toBe(false);
-    expect(isViewerSyncMessage({ type: 'RESPOREVIEW_CONFIG', syncScroll: true, syncNav: true })).toBe(false);
-    expect(isViewerSyncMessage({ type: 'RESPOREVIEW_SHOW_OVERFLOW', index: 'x' })).toBe(false);
-    expect(isViewerSyncMessage({ type: 'RESPOREVIEW_READY', url: 'https://a/' })).toBe(false); // frame → viewer
+    expect(isViewerSyncMessage({ type: 'WIDTHWISE_CONFIG', syncScroll: true, syncNav: true })).toBe(false);
+    expect(isViewerSyncMessage({ type: 'WIDTHWISE_SHOW_OVERFLOW', index: 'x' })).toBe(false);
+    expect(isViewerSyncMessage({ type: 'WIDTHWISE_READY', url: 'https://a/' })).toBe(false); // frame → viewer
     expect(isViewerSyncMessage({ type: 'SOMETHING_ELSE' })).toBe(false);
   });
 });

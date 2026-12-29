@@ -46,13 +46,13 @@ function getNavigationApi(): NavigationLike | null {
  * the overflow finder.
  *
  * Injected into EVERY frame of every page, but exits immediately unless it is
- * in an <iframe> embedded directly by the Resporeview viewer page. All communication is window.postMessage with the
+ * in an <iframe> embedded directly by the Widthwise viewer page. All communication is window.postMessage with the
  * viewer (no background-worker round-trips, so 60fps scrolling stays cheap):
  *
- * frame → viewer: RESPOREVIEW_READY, RESPOREVIEW_SCROLL, RESPOREVIEW_NAV,
- *                 RESPOREVIEW_OVERFLOW
- * viewer → frame: RESPOREVIEW_INIT, RESPOREVIEW_APPLY_SCROLL,
- *                 RESPOREVIEW_CONFIG, RESPOREVIEW_SHOW_OVERFLOW
+ * frame → viewer: WIDTHWISE_READY, WIDTHWISE_SCROLL, WIDTHWISE_NAV,
+ *                 WIDTHWISE_OVERFLOW
+ * viewer → frame: WIDTHWISE_INIT, WIDTHWISE_APPLY_SCROLL,
+ *                 WIDTHWISE_CONFIG, WIDTHWISE_SHOW_OVERFLOW
  *
  * Every incoming message is authenticated: it must come from the top window
  * (the viewer) AND from the extension's own origin.
@@ -80,7 +80,7 @@ export default defineContentScript({
     let suppressScrollUntil = 0;
     let listenersActive = false;
     let scrollFramePending = false;
-    /** URL last reported via RESPOREVIEW_NAV — dedupes repeated detector fires. */
+    /** URL last reported via WIDTHWISE_NAV — dedupes repeated detector fires. */
     let lastReportedUrl = window.location.href;
 
     const overflowFinder = createOverflowFinder((result) => {
@@ -128,7 +128,7 @@ export default defineContentScript({
     }
 
     /**
-     * Single URL-change reporter: posts RESPOREVIEW_NAV only when syncNav is
+     * Single URL-change reporter: posts WIDTHWISE_NAV only when syncNav is
      * enabled and the URL actually moved since the last report. A recent user
      * gesture tells real navigation apart from the page redirecting itself.
      */

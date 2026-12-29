@@ -47,7 +47,7 @@ export function createTopbar(callbacks: TopbarCallbacks): Topbar {
     'flex h-12 shrink-0 items-center gap-2 border-b border-zinc-300 bg-white px-2 dark:border-zinc-700 dark:bg-zinc-900',
   );
 
-  const brand = el('span', 'shrink-0 select-none px-1 text-sm font-semibold tracking-tight', 'Resporeview');
+  const brand = el('span', 'shrink-0 select-none px-1 text-sm font-semibold tracking-tight', 'Widthwise');
 
   // URL input with normalization + Enter-to-load.
   const urlWrap = el('div', 'relative min-w-0 flex-1');

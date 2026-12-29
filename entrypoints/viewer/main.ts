@@ -65,7 +65,7 @@ let presetsDialogOpen = false;
 let helpDialogOpen = false;
 
 function persist(promise: Promise<void>): void {
-  promise.catch((error: unknown) => console.warn('[Resporeview] failed to persist state:', error));
+  promise.catch((error: unknown) => console.warn('[Widthwise] failed to persist state:', error));
 }
 
 function applyTheme(): void {
@@ -145,7 +145,7 @@ function renderCards(): void {
 }
 
 function updateTitle(): void {
-  document.title = currentUrl ? `${currentUrl} — Resporeview` : 'Resporeview';
+  document.title = currentUrl ? `${currentUrl} — Widthwise` : 'Widthwise';
 }
 
 /** Point the workspace at a page. A different page always starts at the top. */
@@ -170,12 +170,12 @@ async function confirmDnrRules(): Promise<boolean> {
       mobileUa: settings.mobileUa,
     })) as ViewerMessageResponse | undefined;
     if (!response?.ok) {
-      console.warn('[Resporeview] viewer frame rules were not confirmed:', response?.error);
+      console.warn('[Widthwise] viewer frame rules were not confirmed:', response?.error);
       return false;
     }
     return true;
   } catch (error) {
-    console.warn('[Resporeview] could not reach the background worker:', error);
+    console.warn('[Widthwise] could not reach the background worker:', error);
     return false;
   }
 }
@@ -474,7 +474,7 @@ function reloadAll(): void {
 function exportPresets(): void {
   const payload = buildPresetExport(devices);
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-  downloadBlob(blob, `resporeview-presets-${formatTimestamp(new Date())}.json`);
+  downloadBlob(blob, `widthwise-presets-${formatTimestamp(new Date())}.json`);
   showToast(`Exported ${devices.length} device preset(s)`, 4000);
 }
 

@@ -132,7 +132,7 @@ export function createOverflowFinder(report: (result: OverflowResult) => void): 
   // in a closed shadow root, so page styles and scripts do not affect them.
   function ensureLayer(): ShadowRoot {
     host?.remove();
-    host = document.createElement('resporeview-overflow');
+    host = document.createElement('widthwise-overflow');
     host.style.cssText =
       'all:initial!important;position:fixed!important;inset:0!important;overflow:hidden!important;pointer-events:none!important;z-index:2147483647!important';
     host.setAttribute('aria-hidden', 'true');
@@ -212,7 +212,7 @@ export function createOverflowFinder(report: (result: OverflowResult) => void): 
 
   const isOwnChange = (record: MutationRecord): boolean =>
     record.type === 'childList' &&
-    [...record.addedNodes, ...record.removedNodes].every((node) => node.nodeName === 'RESPOREVIEW-OVERFLOW');
+    [...record.addedNodes, ...record.removedNodes].every((node) => node.nodeName === 'WIDTHWISE-OVERFLOW');
   const mutations = new MutationObserver((records) => {
     if (!records.every(isOwnChange)) scheduleScan();
   });
