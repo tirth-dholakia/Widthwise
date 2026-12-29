@@ -1,7 +1,9 @@
 import { defineContentScript } from '#imports';
+import { createBreakpointScanner } from '../src/frame/breakpoint-scanner';
 import { createOverflowFinder } from '../src/frame/overflow-finder';
 import {
   FRAME_APPLY_SCROLL,
+  FRAME_BREAKPOINTS,
   FRAME_CONFIG,
   FRAME_INIT,
   FRAME_NAV,
@@ -43,14 +45,14 @@ function getNavigationApi(): NavigationLike | null {
 
 /**
  * Cross-frame sync engine (synchronized scrolling + navigation) and host of
- * the overflow finder.
+ * the overflow finder and breakpoint scanner.
  *
  * Injected into EVERY frame of every page, but exits immediately unless it is
  * in an <iframe> embedded directly by the Widthwise viewer page. All communication is window.postMessage with the
  * viewer (no background-worker round-trips, so 60fps scrolling stays cheap):
  *
  * frame → viewer: WIDTHWISE_READY, WIDTHWISE_SCROLL, WIDTHWISE_NAV,
- *                 WIDTHWISE_OVERFLOW
+ *                 WIDTHWISE_OVERFLOW, WIDTHWISE_BREAKPOINTS
  * viewer → frame: WIDTHWISE_INIT, WIDTHWISE_APPLY_SCROLL,
  *                 WIDTHWISE_CONFIG, WIDTHWISE_SHOW_OVERFLOW
  *
@@ -87,11 +89,17 @@ export default defineContentScript({
       if (deviceId !== null) postToTop({ type: FRAME_OVERFLOW, deviceId, ...result });
     });
 
+    const breakpointScanner = createBreakpointScanner((result) => {
+      if (deviceId !== null) postToTop({ type: FRAME_BREAKPOINTS, deviceId, ...result });
+    });
+
     function applySettings(settings: FrameSettings): void {
       syncScroll = settings.syncScroll;
       syncNav = settings.syncNav;
       if (settings.findOverflow) overflowFinder.enable(settings.overlayScrollbars);
       else overflowFinder.disable();
+      if (settings.findBreakpoints) breakpointScanner.enable();
+      else breakpointScanner.disable();
     }
 
     function maxScrollX(): number {

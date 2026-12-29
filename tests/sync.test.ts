@@ -112,6 +112,12 @@ describe('isFrameSyncMessage', () => {
     ).toBe(true);
   });
 
+  it('validates breakpoint reports', () => {
+    const message = { type: 'WIDTHWISE_BREAKPOINTS', deviceId: 'd1', breakpoints: [], blockedSheets: [] };
+    expect(isFrameSyncMessage(message)).toBe(true);
+    expect(isFrameSyncMessage({ ...message, blockedSheets: undefined })).toBe(false);
+  });
+
   it('validates overflow results', () => {
     const message = { type: 'WIDTHWISE_OVERFLOW', deviceId: 'd1', pagePx: 9, total: 1, items: [{ label: 'a', px: 9 }] };
     expect(isFrameSyncMessage(message)).toBe(true);
@@ -133,11 +139,11 @@ describe('isFrameSyncMessage', () => {
 describe('isViewerSyncMessage', () => {
   it('accepts well-formed viewer messages', () => {
     expect(
-      isViewerSyncMessage({ type: 'WIDTHWISE_INIT', deviceId: 'd1', syncScroll: true, syncNav: false, findOverflow: false, overlayScrollbars: true }),
+      isViewerSyncMessage({ type: 'WIDTHWISE_INIT', deviceId: 'd1', syncScroll: true, syncNav: false, findOverflow: false, overlayScrollbars: true, findBreakpoints: false }),
     ).toBe(true);
     expect(isViewerSyncMessage({ type: 'WIDTHWISE_APPLY_SCROLL', ratioX: 0.5, ratioY: 0.5 })).toBe(true);
     expect(
-      isViewerSyncMessage({ type: 'WIDTHWISE_CONFIG', syncScroll: true, syncNav: true, findOverflow: false, overlayScrollbars: true }),
+      isViewerSyncMessage({ type: 'WIDTHWISE_CONFIG', syncScroll: true, syncNav: true, findOverflow: false, overlayScrollbars: true, findBreakpoints: false }),
     ).toBe(true);
     expect(isViewerSyncMessage({ type: 'WIDTHWISE_SHOW_OVERFLOW', index: 0 })).toBe(true);
   });
@@ -147,7 +153,7 @@ describe('isViewerSyncMessage', () => {
     expect(isViewerSyncMessage({ type: 'WIDTHWISE_INIT', deviceId: 'd1', syncScroll: true })).toBe(false);
     expect(isViewerSyncMessage({ type: 'WIDTHWISE_APPLY_SCROLL', ratioX: 0.5 })).toBe(false);
     expect(
-      isViewerSyncMessage({ type: 'WIDTHWISE_CONFIG', syncScroll: 'yes', syncNav: true, findOverflow: false, overlayScrollbars: true }),
+      isViewerSyncMessage({ type: 'WIDTHWISE_CONFIG', syncScroll: 'yes', syncNav: true, findOverflow: false, overlayScrollbars: true, findBreakpoints: false }),
     ).toBe(false);
     expect(isViewerSyncMessage({ type: 'WIDTHWISE_CONFIG', syncScroll: true, syncNav: true })).toBe(false);
     expect(isViewerSyncMessage({ type: 'WIDTHWISE_SHOW_OVERFLOW', index: 'x' })).toBe(false);

@@ -13,6 +13,12 @@ const OWN_GLYPHS = {
     viewBox: '0 0 24 24',
     markup: '<path d="M2 4h2v16H2V4Zm18 0h2v16h-2V4ZM6 12l4-4v3h4V8l4 4-4 4v-3h-4v3l-4-4Z"/>',
   },
+  /** A ruler. */
+  breakpoints: {
+    viewBox: '0 0 24 24',
+    markup:
+      '<path fill-rule="evenodd" d="M2 7h20v10H2V7Zm2 2v6h16V9h-2v3h-1.5V9h-3.75v4h-1.5V9H7.5v3H6V9H4Z"/>',
+  },
 } satisfies Record<string, IconGlyph>;
 
 export type IconName = MaterialIconName | keyof typeof OWN_GLYPHS;

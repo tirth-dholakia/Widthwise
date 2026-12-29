@@ -17,6 +17,7 @@ export interface TopbarCallbacks {
   onToggleSyncNav(): void;
   onToggleMobileUa(): void;
   onToggleOverflow(): void;
+  onToggleBreakpoints(): void;
   /** copyToClipboard is true for Shift+Click on the canvas capture button. */
   onCaptureCanvas(copyToClipboard: boolean): void;
   onOpenPresets(): void;
@@ -35,6 +36,7 @@ export interface Topbar {
   setSyncNav(active: boolean): void;
   setMobileUa(active: boolean): void;
   setFindOverflow(active: boolean): void;
+  setShowBreakpoints(active: boolean): void;
   setCaptureBusy(busy: boolean): void;
   setUrl(url: string): void;
   setUrlError(message: string): void;
@@ -162,10 +164,16 @@ export function createTopbar(callbacks: TopbarCallbacks): Topbar {
     'Find elements that cause sideways scrolling (O)',
     () => callbacks.onToggleOverflow(),
   );
+  const breakpointsToggle = createToggleButton(
+    'breakpoints',
+    'Show the page’s breakpoints (B)',
+    () => callbacks.onToggleBreakpoints(),
+  );
   scrollSyncToggle.setActive(true);
   navSyncToggle.setActive(true);
   mobileUaToggle.setActive(false);
   overflowToggle.setActive(false);
+  breakpointsToggle.setActive(false);
 
   const addBtn = el('button', 'btn');
   addBtn.type = 'button';
@@ -207,6 +215,7 @@ export function createTopbar(callbacks: TopbarCallbacks): Topbar {
     navSyncToggle.button,
     mobileUaToggle.button,
     overflowToggle.button,
+    breakpointsToggle.button,
     addBtn,
     presetsBtn,
     helpBtn,
@@ -261,6 +270,7 @@ export function createTopbar(callbacks: TopbarCallbacks): Topbar {
     setSyncNav: navSyncToggle.setActive,
     setMobileUa: mobileUaToggle.setActive,
     setFindOverflow: overflowToggle.setActive,
+    setShowBreakpoints: breakpointsToggle.setActive,
     setCaptureBusy: (busy: boolean) => {
       captureCanvasBtn.disabled = busy;
     },

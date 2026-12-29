@@ -1,13 +1,16 @@
 import './style.css';
 
 import { openAddDeviceDialog } from '../../src/ui/add-device-dialog';
+import { createBreakpointBar, type BreakpointBar } from '../../src/ui/breakpoint-bar';
 import { createDeviceCard, type DeviceCard, type DeviceCardHandlers } from '../../src/ui/device-card';
 import { el } from '../../src/ui/dom';
 import { createTopbar, type Topbar } from '../../src/ui/topbar';
 import { captureDeviceFrame, captureFullCanvas, downloadBlob, type ScreenshotOutputMode } from '../../src/ui/capture';
 import { showToast, type ToastHandle } from '../../src/ui/toast';
+import { clearSheetCache, loadSheetBreakpoints } from '../../src/ui/remote-sheets';
 import { openPresetsDialog } from '../../src/ui/presets-dialog';
 import { openShortcutsHelp } from '../../src/ui/help-dialog';
+import { mayFetchSheet, sumBreakpoints, unionBreakpoints, type Breakpoint } from '../../src/utils/breakpoints';
 import { buildPresetExport, mergePresetDevices } from '../../src/utils/presets';
 import { formatTimestamp } from '../../src/utils/screenshot';
 import { matchShortcut } from '../../src/utils/shortcuts';
@@ -22,6 +25,7 @@ import {
   isFrameSyncMessage,
   takeAutoNavSlot,
   FRAME_APPLY_SCROLL,
+  FRAME_BREAKPOINTS,
   FRAME_CONFIG,
   FRAME_INIT,
   FRAME_NAV,
@@ -54,7 +58,12 @@ let autoNavHistory: number[] = [];
 /** Latest scroll ratios on currentUrl; re-applied to frames that reload that page. */
 let lastScrollRatios = { ratioX: 0, ratioY: 0 };
 const cards = new Map<string, DeviceCard>();
+/** Latest breakpoints per device; cleared when a device loads a new document. */
+const breakpointResults = new Map<string, { breakpoints: Breakpoint[]; unreadable: number }>();
+/** Saved widths of devices that a breakpoint jump resized for now. */
+const widthsBeforeJump = new Map<string, number>();
 let topbar: Topbar | null = null;
+let breakpointBar: BreakpointBar | null = null;
 let canvas: HTMLElement | null = null;
 let emptyNote: HTMLElement | null = null;
 /** True while a screenshot capture (device or canvas) is running. */
@@ -66,6 +75,18 @@ let helpDialogOpen = false;
 
 function persist(promise: Promise<void>): void {
   promise.catch((error: unknown) => console.warn('[Widthwise] failed to persist state:', error));
+}
+
+/** The device list as the user set it up: breakpoint jumps are temporary. */
+function savedDevices(): DevicePreset[] {
+  return devices.map((device) => ({ ...device, width: widthsBeforeJump.get(device.id) ?? device.width }));
+}
+
+/** Call after any change to the device list. */
+function devicesChanged(): void {
+  persist(saveDevices(savedDevices()));
+  updateEmptyNote();
+  renderBreakpointBar();
 }
 
 function applyTheme(): void {
@@ -91,20 +112,23 @@ function cardHandlers(device: DevicePreset): DeviceCardHandlers {
       const trimmed = name.trim();
       if (trimmed) device.name = trimmed;
       card()?.update(device);
-      persist(saveDevices(devices));
+      devicesChanged();
     },
     onResize(width, height) {
-      device.width = clampDeviceSize(width);
+      const nextWidth = clampDeviceSize(width);
+      if (nextWidth !== device.width) widthsBeforeJump.delete(device.id);
+      device.width = nextWidth;
       device.height = clampDeviceSize(height);
       card()?.update(device);
-      persist(saveDevices(devices));
+      devicesChanged();
     },
     onRotate() {
       const rotated = rotateSize(device);
       device.width = rotated.width;
       device.height = rotated.height;
+      widthsBeforeJump.delete(device.id);
       card()?.update(device);
-      persist(saveDevices(devices));
+      devicesChanged();
     },
     onScreenshot() {
       const current = cards.get(device.id);
@@ -120,9 +144,10 @@ function cardHandlers(device: DevicePreset): DeviceCardHandlers {
     onRemove() {
       card()?.el.remove();
       cards.delete(device.id);
+      breakpointResults.delete(device.id);
+      widthsBeforeJump.delete(device.id);
       devices = devices.filter((candidate) => candidate.id !== device.id);
-      persist(saveDevices(devices));
-      updateEmptyNote();
+      devicesChanged();
     },
   };
 }
@@ -158,8 +183,63 @@ function setCurrentUrl(url: string): void {
 }
 
 function loadUrlIntoFrames(): void {
+  clearSheetCache();
+  breakpointResults.clear();
+  renderBreakpointBar();
   for (const card of cards.values()) card.loadUrl(currentUrl);
   updateTitle();
+}
+
+// ── Breakpoints ─────────────────────────────────────────────────────────────
+
+function renderBreakpointBar(): void {
+  if (!settings.showBreakpoints) return;
+  const results = [...breakpointResults.values()];
+  breakpointBar?.render({
+    devices,
+    breakpoints: results.length > 0 ? unionBreakpoints(results.map(({ breakpoints }) => breakpoints)) : null,
+    hasPage: currentUrl !== '',
+    unreadable: Math.max(0, ...results.map(({ unreadable }) => unreadable)),
+    jumpedIds: new Set(widthsBeforeJump.keys()),
+  });
+}
+
+/** Show what the frame could read at once, then add stylesheets from other sites. */
+async function showBreakpoints(deviceId: string, own: Breakpoint[], blockedSheets: string[]): Promise<void> {
+  const pageUrl = cards.get(deviceId)?.getUrl() ?? '';
+  const first = { breakpoints: own, unreadable: 0 };
+  breakpointResults.set(deviceId, first);
+  renderBreakpointBar();
+  if (blockedSheets.length === 0) return;
+
+  const remote = await Promise.all(
+    blockedSheets.map((url) => (mayFetchSheet(url, pageUrl) ? loadSheetBreakpoints(url) : null)),
+  );
+  // A newer report, a new page or a removed device replaced this result meanwhile.
+  if (breakpointResults.get(deviceId) !== first) return;
+  const readable = remote.filter((list) => list !== null);
+  breakpointResults.set(deviceId, {
+    breakpoints: sumBreakpoints([own, ...readable]),
+    unreadable: remote.length - readable.length,
+  });
+  renderBreakpointBar();
+}
+
+function setTemporaryWidth(deviceId: string, width: number): void {
+  const entry = findCardEntry(deviceId);
+  if (!entry) return;
+  const saved = widthsBeforeJump.get(deviceId) ?? entry.device.width;
+  entry.device.width = width;
+  if (width === saved) widthsBeforeJump.delete(deviceId);
+  else widthsBeforeJump.set(deviceId, saved);
+  entry.card.update(entry.device);
+  entry.card.el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  renderBreakpointBar();
+}
+
+function resetWidth(deviceId: string): void {
+  const saved = widthsBeforeJump.get(deviceId);
+  if (saved !== undefined) setTemporaryWidth(deviceId, saved);
 }
 
 /** Ask the background worker to (re)register this tab's frame rules before any iframe navigates. */
@@ -230,6 +310,7 @@ function frameSettings(device: DevicePreset): FrameSettings {
     syncNav: settings.syncNav,
     findOverflow: settings.findOverflow,
     overlayScrollbars: (device.category ?? 'desktop') !== 'desktop',
+    findBreakpoints: settings.showBreakpoints,
   };
 }
 
@@ -256,6 +337,7 @@ function onFrameMessage(event: MessageEvent): void {
       // Loads WE started, and their redirects, are never pushed to the other
       // frames; each frame follows its own. Anything else is the page moving on
       // (form submit, script navigation, bfcache restore).
+      breakpointResults.delete(entry.device.id);
       const viewerInitiated = entry.card.noteLoaded(normalized, performance.now());
       if (settings.syncNav) {
         if (viewerInitiated) adoptSettledUrl();
@@ -289,6 +371,13 @@ function onFrameMessage(event: MessageEvent): void {
       const entry = findCardEntry(data.deviceId);
       if (!entry || !entry.card.hasSource(event.source)) return;
       entry.card.setOverflowResult({ pagePx: data.pagePx, total: data.total, items: data.items });
+      return;
+    }
+    case FRAME_BREAKPOINTS: {
+      if (!settings.showBreakpoints) return;
+      const entry = findCardEntry(data.deviceId);
+      if (!entry || !entry.card.hasSource(event.source)) return;
+      void showBreakpoints(entry.device.id, data.breakpoints, data.blockedSheets);
       return;
     }
     case FRAME_SCROLL: {
@@ -388,6 +477,20 @@ function toggleFindOverflow(): void {
   persist(saveSettings(settings));
 }
 
+function applyBreakpointBar(): void {
+  topbar?.setShowBreakpoints(settings.showBreakpoints);
+  breakpointBar?.setVisible(settings.showBreakpoints);
+  renderBreakpointBar();
+}
+
+function toggleBreakpoints(): void {
+  settings.showBreakpoints = !settings.showBreakpoints;
+  breakpointResults.clear();
+  applyBreakpointBar();
+  broadcastConfig();
+  persist(saveSettings(settings));
+}
+
 function toggleMobileUa(): void {
   settings.mobileUa = !settings.mobileUa;
   topbar?.setMobileUa(settings.mobileUa);
@@ -472,7 +575,7 @@ function reloadAll(): void {
 }
 
 function exportPresets(): void {
-  const payload = buildPresetExport(devices);
+  const payload = buildPresetExport(savedDevices());
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
   downloadBlob(blob, `widthwise-presets-${formatTimestamp(new Date())}.json`);
   showToast(`Exported ${devices.length} device preset(s)`, 4000);
@@ -481,26 +584,27 @@ function exportPresets(): void {
 function applyImport(imported: DevicePreset[], mode: 'merge' | 'replace'): void {
   if (mode === 'replace') {
     devices = imported.map((device) => ({ ...device }));
-    persist(saveDevices(devices));
+    breakpointResults.clear();
+    widthsBeforeJump.clear();
     renderCards();
+    devicesChanged();
     loadUrlIntoFrames();
     showToast(`Replaced devices — ${devices.length} preset(s) loaded`, 4000);
     return;
   }
-  const result = mergePresetDevices(devices, imported);
+  const result = mergePresetDevices(savedDevices(), imported);
   if (result.added === 0) {
     showToast('Nothing to merge — all presets already exist', 4000);
     return;
   }
-  devices = result.devices;
-  persist(saveDevices(devices));
   // mergePresetDevices only appends, so the new devices are the trailing entries.
   const added = result.devices.slice(result.devices.length - result.added);
+  devices = [...devices, ...added];
   for (const device of added) {
     addCard(device);
     cards.get(device.id)?.loadUrl(currentUrl);
   }
-  updateEmptyNote();
+  devicesChanged();
   showToast(
     result.skipped > 0
       ? `Merged ${result.added} new device(s), skipped ${result.skipped} duplicate(s)`
@@ -515,10 +619,9 @@ function openAddDevice(): void {
   openAddDeviceDialog(
     (device) => {
       devices.push(device);
-      persist(saveDevices(devices));
       addCard(device);
       cards.get(device.id)?.loadUrl(currentUrl);
-      updateEmptyNote();
+      devicesChanged();
     },
     () => {
       addDialogOpen = false;
@@ -592,6 +695,9 @@ function onKeydown(event: KeyboardEvent): void {
     case 'toggle-overflow':
       toggleFindOverflow();
       return;
+    case 'toggle-breakpoints':
+      toggleBreakpoints();
+      return;
     case 'add-device':
       openAddDevice();
       return;
@@ -623,6 +729,7 @@ function buildShell(): void {
     onToggleSyncNav: toggleSyncNav,
     onToggleMobileUa: toggleMobileUa,
     onToggleOverflow: toggleFindOverflow,
+    onToggleBreakpoints: toggleBreakpoints,
     onCaptureCanvas: (copyToClipboard) => void captureCanvas(copyToClipboard ? 'clipboard' : 'download'),
     onOpenPresets: openPresets,
     onShowHelp: showHelp,
@@ -638,6 +745,7 @@ function buildShell(): void {
     if (event.persisted) void confirmDnrRules();
   });
 
+  breakpointBar = createBreakpointBar({ onJump: setTemporaryWidth, onReset: resetWidth });
   canvas = el('main', '');
   emptyNote = el(
     'p',
@@ -648,7 +756,7 @@ function buildShell(): void {
   canvas.append(emptyNote);
 
   const shell = el('div', 'flex h-dvh flex-col overflow-hidden');
-  shell.append(topbar.el, canvas);
+  shell.append(topbar.el, breakpointBar.el, canvas);
   root.replaceChildren(shell);
 }
 
@@ -669,6 +777,7 @@ async function boot(): Promise<void> {
   topbar?.setFindOverflow(settings.findOverflow);
   topbar?.setUrl(currentUrl);
   renderCards();
+  applyBreakpointBar();
 
   // Confirm the session rule BEFORE any iframe navigates.
   await confirmDnrRules();

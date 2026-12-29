@@ -30,6 +30,8 @@ export interface ViewerSettings {
   mobileUa: boolean;
   /** Outline and list the elements that make pages scroll sideways. */
   findOverflow: boolean;
+  /** Show the bar with the page's own breakpoints. */
+  showBreakpoints: boolean;
 }
 
 /** First-launch presets. */
@@ -47,4 +49,5 @@ export const DEFAULT_SETTINGS: ViewerSettings = {
   syncNav: true,
   mobileUa: false,
   findOverflow: false,
+  showBreakpoints: false,
 };

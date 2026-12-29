@@ -7,6 +7,7 @@
  * see entrypoints/frame-sync.content.ts.
  */
 
+import { isBreakpointReport, type BreakpointReport } from './breakpoints';
 import { isOverflowResult, type OverflowResult } from './overflow';
 
 // ── Message contracts ───────────────────────────────────────────────────────
@@ -19,6 +20,7 @@ export const FRAME_NAV = 'WIDTHWISE_NAV' as const;
 export const FRAME_CONFIG = 'WIDTHWISE_CONFIG' as const;
 export const FRAME_OVERFLOW = 'WIDTHWISE_OVERFLOW' as const;
 export const FRAME_SHOW_OVERFLOW = 'WIDTHWISE_SHOW_OVERFLOW' as const;
+export const FRAME_BREAKPOINTS = 'WIDTHWISE_BREAKPOINTS' as const;
 
 /** Per-device settings a frame needs; sent with INIT and on every change. */
 export interface FrameSettings {
@@ -27,6 +29,7 @@ export interface FrameSettings {
   findOverflow: boolean;
   /** The emulated device draws scrollbars over the page (phones, tablets). */
   overlayScrollbars: boolean;
+  findBreakpoints: boolean;
 }
 
 /** frame → viewer: a device frame booted (initial load or bfcache restore). */
@@ -76,6 +79,12 @@ export interface FrameOverflowMessage extends OverflowResult {
   deviceId: string;
 }
 
+/** frame → viewer: breakpoints in the page's stylesheets; sent whenever they change. */
+export interface FrameBreakpointsMessage extends BreakpointReport {
+  type: typeof FRAME_BREAKPOINTS;
+  deviceId: string;
+}
+
 /** viewer → frame: scroll to an element from the last overflow results. */
 export interface FrameShowOverflowMessage {
   type: typeof FRAME_SHOW_OVERFLOW;
@@ -83,7 +92,12 @@ export interface FrameShowOverflowMessage {
 }
 
 /** Messages flowing frame → viewer. */
-export type FrameSyncMessage = FrameReadyMessage | FrameScrollMessage | FrameNavMessage | FrameOverflowMessage;
+export type FrameSyncMessage =
+  | FrameReadyMessage
+  | FrameScrollMessage
+  | FrameNavMessage
+  | FrameOverflowMessage
+  | FrameBreakpointsMessage;
 /** Messages flowing viewer → frame. */
 export type ViewerSyncMessage =
   | FrameInitMessage
@@ -96,7 +110,8 @@ function hasFrameSettings(message: Record<string, unknown>): boolean {
     typeof message.syncScroll === 'boolean' &&
     typeof message.syncNav === 'boolean' &&
     typeof message.findOverflow === 'boolean' &&
-    typeof message.overlayScrollbars === 'boolean'
+    typeof message.overlayScrollbars === 'boolean' &&
+    typeof message.findBreakpoints === 'boolean'
   );
 }
 
@@ -120,6 +135,8 @@ export function isFrameSyncMessage(value: unknown): value is FrameSyncMessage {
       );
     case FRAME_OVERFLOW:
       return typeof message.deviceId === 'string' && isOverflowResult(message);
+    case FRAME_BREAKPOINTS:
+      return typeof message.deviceId === 'string' && isBreakpointReport(message);
     default:
       return false;
   }
