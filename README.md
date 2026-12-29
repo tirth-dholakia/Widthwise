@@ -2,7 +2,7 @@
 
 See any webpage at **mobile, tablet and desktop sizes side by side** in one Chrome tab, and find what breaks.
 
-![Widthwise showing one page on three devices, with the table that is too wide for the phone outlined in red](docs/screenshot.png)
+![Widthwise showing one page on three devices. The table that is too wide for the phone is outlined in red, and the bar on top says the page scrolls sideways from 320 to 679px](docs/screenshot.png)
 
 - **Scroll or click once:** every device follows.
 - **Find sideways scrolling:** the elements that cause it are outlined and listed.
@@ -14,20 +14,29 @@ See any webpage at **mobile, tablet and desktop sizes side by side** in one Chro
 
 ## Install
 
-Widthwise is not in the Chrome Web Store, so you build it yourself. You need [Node.js](https://nodejs.org).
+Widthwise is not in the Chrome Web Store, so you load it into Chrome yourself.
 
-1. Download the code and build it:
-   ```bash
-   git clone https://github.com/tirth-dholakia/Widthwise.git
-   cd Widthwise
-   npm install
-   npm run build
-   ```
+1. Download `widthwise-<version>-chrome.zip` from the [latest release](https://github.com/tirth-dholakia/Widthwise/releases/latest) and unzip it into a folder you will keep. Chrome loads Widthwise from there each time it starts.
 2. Open `chrome://extensions` and turn on **Developer mode**.
-3. Click **Load unpacked** and select the `.output/chrome-mv3` folder.
+3. Click **Load unpacked** and select the unzipped folder.
 4. Open any page and click the Widthwise icon. Press `?` for keyboard shortcuts.
 
+**To update,** replace the files in that folder with the new version, then click the reload icon on the Widthwise card in `chrome://extensions`.
+
 **Good to know:** to show sites that refuse to be embedded, Widthwise removes their framing and content security headers, only for pages inside its own tab. Use it for testing, not for everyday browsing.
+
+### Build it yourself
+
+You need [Node.js](https://nodejs.org).
+
+```bash
+git clone https://github.com/tirth-dholakia/Widthwise.git
+cd Widthwise
+npm install
+npm run build
+```
+
+Then follow steps 2 to 4, selecting the `.output/chrome-mv3` folder.
 
 ## Features
 
@@ -120,6 +129,8 @@ npm run zip        # packaged build → .output/widthwise-<version>-chrome.zip
 npm run test       # Vitest unit tests (pure logic)
 npm run compile    # wxt prepare + tsc --noEmit
 ```
+
+GitHub tests and builds every push. **To release,** raise `version` in `package.json`, commit it, then push an annotated tag such as `v0.2.0`. Its message becomes the release notes, and the zip is attached automatically.
 
 ## Structure
 
