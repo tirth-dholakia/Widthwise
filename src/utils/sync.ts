@@ -50,6 +50,8 @@ export interface FrameNavMessage {
   type: typeof FRAME_NAV;
   deviceId: string;
   url: string;
+  /** False when the page navigated by itself (redirect, timer), without a recent user gesture. */
+  userInitiated: boolean;
 }
 
 /** viewer → frame: live config update (no reload needed). */
@@ -77,7 +79,11 @@ export function isFrameSyncMessage(value: unknown): value is FrameSyncMessage {
         typeof message.ratioY === 'number'
       );
     case FRAME_NAV:
-      return typeof message.deviceId === 'string' && typeof message.url === 'string';
+      return (
+        typeof message.deviceId === 'string' &&
+        typeof message.url === 'string' &&
+        typeof message.userInitiated === 'boolean'
+      );
     default:
       return false;
   }
@@ -136,36 +142,40 @@ export function isEchoSuppressed(suppressUntil: number, now: number): boolean {
   return now < suppressUntil;
 }
 
-// ── Navigation dedupe / cooldown ────────────────────────────────────────────
+// ── Navigation sync ─────────────────────────────────────────────────────────
 
-export const NAV_DEDUPE_COOLDOWN_MS = 800;
+/**
+ * How long after a viewer-initiated load a frame's own navigations still count
+ * as redirects of that load. Every frame follows its own redirects, so they are
+ * never pushed to the other frames: a site that sends mobile and desktop widths
+ * to different URLs would otherwise make the frames reload each other forever.
+ */
+export const LOAD_SETTLE_MS = 1500;
 
-export interface NavDedupeState {
-  lastUrl: string;
-  lastAt: number;
+export function isWithinSettleWindow(loadedAt: number, now: number, settleMs: number = LOAD_SETTLE_MS): boolean {
+  return now - loadedAt < settleMs;
 }
 
-export function createNavDedupeState(initialUrl = ''): NavDedupeState {
-  return { lastUrl: initialUrl, lastAt: 0 };
+/** Backstop for page-driven navigations (late redirects, timers): N syncs per window. */
+export const AUTO_NAV_LIMIT = 3;
+export const AUTO_NAV_WINDOW_MS = 10_000;
+
+/** Claims a slot for a page-driven sync. Pure: returns the updated timestamps. */
+export function takeAutoNavSlot(
+  history: readonly number[],
+  now: number,
+): { allowed: boolean; history: number[] } {
+  const recent = history.filter((at) => now - at < AUTO_NAV_WINDOW_MS);
+  if (recent.length >= AUTO_NAV_LIMIT) return { allowed: false, history: recent };
+  return { allowed: true, history: [...recent, now] };
 }
 
 /**
- * True when a frame-reported URL should trigger a cross-frame navigation.
- * - The same URL as the last synced one never re-triggers (READY storms).
- * - Any navigation within the cooldown window is ignored (echo bursts).
+ * True when navigating `from` → `to` only moves to a fragment, so the browser
+ * keeps the document and no new load (or READY message) follows.
  */
-export function shouldSyncNavigation(
-  url: string,
-  state: NavDedupeState,
-  now: number,
-  cooldownMs: number = NAV_DEDUPE_COOLDOWN_MS,
-): boolean {
-  if (!url || url === state.lastUrl) return false;
-  if (now - state.lastAt < cooldownMs) return false;
-  return true;
-}
-
-/** Pure state update after a navigation was synced. */
-export function rememberNavigation(url: string, now: number): NavDedupeState {
-  return { lastUrl: url, lastAt: now };
+export function isFragmentNavigation(from: string, to: string): boolean {
+  const hashAt = to.indexOf('#');
+  if (hashAt < 0) return false;
+  return from.split('#', 1)[0] === to.slice(0, hashAt);
 }

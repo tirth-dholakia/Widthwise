@@ -1,5 +1,6 @@
 import type { DeviceCategory, DevicePreset } from '../types/device';
 import { computeClipBox } from '../utils/scaling';
+import { isFragmentNavigation, isWithinSettleWindow } from '../utils/sync';
 import { el } from './dom';
 import { createIcon, type IconName } from './icons';
 
@@ -35,10 +36,23 @@ export interface DeviceCard {
   update(device: DevicePreset): void;
   /** zoom is a fraction (0.25–1). Updates styles in place — frames never reload. */
   setZoom(zoom: number): void;
-  /** '' clears the frame and shows a placeholder; otherwise (re)navigates. */
-  setUrl(url: string): void;
-  /** Re-navigates the frame to its current URL. */
+  /** '' clears the frame and shows a placeholder; otherwise navigates, always with a fresh load. */
+  loadUrl(url: string): void;
+  /** Follow another frame to `url`; a fragment change keeps the current document. */
+  followUrl(url: string): void;
+  /** Reloads the page this frame is currently on. */
   reload(): void;
+  /** The page this frame is on, including navigations it made itself. */
+  getUrl(): string;
+  /** True between a viewer-initiated navigation and the frame reporting READY. */
+  isLoading(): boolean;
+  /**
+   * Record a document load reported by the frame. Returns true when it belongs
+   * to a viewer-initiated load (or its redirects) and must not be synced.
+   */
+  noteLoaded(url: string, now: number): boolean;
+  /** Same, for an in-page or link navigation reported by the frame. */
+  noteNavigated(url: string, userInitiated: boolean, now: number): boolean;
   /** Post a sync message into this card's iframe contentWindow. */
   postMessage(message: unknown): void;
   /** True when `source` is this card's iframe contentWindow. */
@@ -64,6 +78,8 @@ export function createDeviceCard(
 ): DeviceCard {
   let currentZoom = zoom;
   let currentUrl = '';
+  let loading = false;
+  let viewerLoadedAt = Number.NEGATIVE_INFINITY;
 
   const card = el('article', 'card w-fit');
 
@@ -111,13 +127,14 @@ export function createDeviceCard(
   const sizeWrap = el('div', 'flex shrink-0 items-center gap-0.5');
   sizeWrap.append(widthInput, times, heightInput);
 
+  /** An empty or invalid field keeps the current size. */
+  function readSize(input: HTMLInputElement, current: number): number {
+    const value = Number(input.value);
+    return input.value.trim() === '' || !Number.isFinite(value) ? current : value;
+  }
+
   function commitSize(): void {
-    const width = Number(widthInput.value);
-    const height = Number(heightInput.value);
-    handlers.onResize(
-      Number.isFinite(width) ? width : device.width,
-      Number.isFinite(height) ? height : device.height,
-    );
+    handlers.onResize(readSize(widthInput, device.width), readSize(heightInput, device.height));
   }
   widthInput.addEventListener('change', commitSize);
   heightInput.addEventListener('change', commitSize);
@@ -170,6 +187,25 @@ export function createDeviceCard(
     placeholder.style.height = `${box.height}px`;
   }
 
+  function navigate(url: string, forceLoad: boolean): void {
+    const fragmentOnly = isFragmentNavigation(currentUrl, url);
+    currentUrl = url;
+    if (!url) {
+      loading = false;
+      frame.removeAttribute('src');
+      frame.remove();
+      if (placeholder.parentElement !== clip) clip.append(placeholder);
+      return;
+    }
+    placeholder.remove();
+    // Setting src to the same document + #fragment only scrolls; re-inserting
+    // the iframe is what forces a real load.
+    if (fragmentOnly && forceLoad) frame.remove();
+    loading = !fragmentOnly || forceLoad;
+    frame.setAttribute('src', url);
+    if (frame.parentElement !== clip) clip.append(frame);
+  }
+
   const api: DeviceCard = {
     el: card,
     update(next) {
@@ -184,22 +220,40 @@ export function createDeviceCard(
       currentZoom = zoomValue;
       layout();
     },
-    setUrl(url) {
-      currentUrl = url;
-      if (url) {
-        placeholder.remove();
-        if (frame.parentElement !== clip) clip.append(frame);
-        frame.setAttribute('src', url);
-      } else {
-        frame.removeAttribute('src');
-        frame.remove();
-        if (placeholder.parentElement !== clip) clip.append(placeholder);
-      }
+    loadUrl(url) {
+      navigate(url, true);
+    },
+    followUrl(url) {
+      navigate(url, false);
     },
     reload() {
-      if (!currentUrl) return;
-      // Reassigning src (even with an identical value) re-navigates the frame.
-      frame.setAttribute('src', currentUrl);
+      if (currentUrl) navigate(currentUrl, true);
+    },
+    getUrl() {
+      return currentUrl;
+    },
+    isLoading() {
+      return loading;
+    },
+    noteLoaded(url, now) {
+      const viewerInitiated = loading || isWithinSettleWindow(viewerLoadedAt, now);
+      if (loading) viewerLoadedAt = now;
+      loading = false;
+      currentUrl = url;
+      return viewerInitiated;
+    },
+    noteNavigated(url, userInitiated, now) {
+      if (userInitiated) {
+        // The user took over: whatever follows is no longer our load.
+        loading = false;
+        viewerLoadedAt = Number.NEGATIVE_INFINITY;
+        currentUrl = url;
+        return false;
+      }
+      // The old document is still talking while its replacement loads.
+      if (loading) return true;
+      currentUrl = url;
+      return isWithinSettleWindow(viewerLoadedAt, now);
     },
     postMessage(message) {
       // '*' is safe: sync messages carry no secrets, and the receiving content

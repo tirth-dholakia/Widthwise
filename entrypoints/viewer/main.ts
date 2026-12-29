@@ -19,17 +19,14 @@ import { ENSURE_VIEWER_RULES } from '../../src/types/messages';
 import { clampDeviceSize } from '../../src/utils/device';
 import { clampZoom, computeFitZoom, rotateSize } from '../../src/utils/scaling';
 import {
-  createNavDedupeState,
   isFrameSyncMessage,
-  rememberNavigation,
-  shouldSyncNavigation,
+  takeAutoNavSlot,
   FRAME_APPLY_SCROLL,
   FRAME_CONFIG,
   FRAME_INIT,
   FRAME_NAV,
   FRAME_READY,
   FRAME_SCROLL,
-  type NavDedupeState,
 } from '../../src/utils/sync';
 import { normalizeUrl, parseUrlInput } from '../../src/utils/url';
 
@@ -38,6 +35,8 @@ const CARD_CHROME_PX = 26;
 /** p-4 padding around the scrolling canvas. */
 const CANVAS_PADDING_PX = 32;
 const CARD_GAP_PX = 16;
+/** Card width at which its header controls (which do not scale) stop shrinking. */
+const CARD_MIN_WIDTH_PX = 426;
 
 const LAYOUT_CLASSES: Record<LayoutMode, string> = {
   row: 'flex flex-nowrap items-start gap-4',
@@ -47,9 +46,9 @@ const LAYOUT_CLASSES: Record<LayoutMode, string> = {
 let devices: DevicePreset[] = [];
 let settings: ViewerSettings = { ...DEFAULT_SETTINGS };
 let currentUrl = '';
-/** Dedupe/cooldown guard for frame-reported navigations. */
-let navState: NavDedupeState = createNavDedupeState();
-/** Latest frame-reported scroll ratios; re-applied to freshly loaded frames. */
+/** Timestamps of recent page-driven syncs (see takeAutoNavSlot). */
+let autoNavHistory: number[] = [];
+/** Latest scroll ratios on currentUrl; re-applied to frames that reload that page. */
 let lastScrollRatios = { ratioX: 0, ratioY: 0 };
 const cards = new Map<string, DeviceCard>();
 let topbar: Topbar | null = null;
@@ -58,6 +57,7 @@ let emptyNote: HTMLElement | null = null;
 /** True while a screenshot capture (device or canvas) is running. */
 let capturing = false;
 /** Modal-dialog guards so keyboard shortcuts don't fire behind (or stack) dialogs. */
+let addDialogOpen = false;
 let presetsDialogOpen = false;
 let helpDialogOpen = false;
 
@@ -137,9 +137,22 @@ function renderCards(): void {
   updateEmptyNote();
 }
 
-function loadUrlIntoFrames(): void {
-  for (const card of cards.values()) card.setUrl(currentUrl);
+function updateTitle(): void {
   document.title = currentUrl ? `${currentUrl} — Resporeview` : 'Resporeview';
+}
+
+/** Point the workspace at a page. A different page always starts at the top. */
+function setCurrentUrl(url: string): void {
+  if (url !== currentUrl) lastScrollRatios = { ratioX: 0, ratioY: 0 };
+  currentUrl = url;
+  topbar?.setUrlError('');
+  topbar?.setUrl(url);
+  updateTitle();
+}
+
+function loadUrlIntoFrames(): void {
+  for (const card of cards.values()) card.loadUrl(currentUrl);
+  updateTitle();
 }
 
 /** Ask the background worker to (re)register this tab's frame rules before any iframe navigates. */
@@ -178,16 +191,30 @@ function findCardBySource(source: MessageEventSource | null): { device: DevicePr
  * Cross-frame navigation: point every other frame at `url` and sync the URL
  * bar. The reporting frame is excluded so it is never reloaded.
  */
-function syncNavigation(url: string, excludeDeviceId: string | null): void {
-  currentUrl = url;
-  navState = rememberNavigation(url, Date.now());
-  topbar?.setUrlError('');
-  topbar?.setUrl(url);
+function syncNavigation(url: string, excludeDeviceId: string): void {
+  setCurrentUrl(url);
   for (const [id, card] of cards) {
     if (id === excludeDeviceId) continue;
-    card.setUrl(url);
+    card.followUrl(url);
   }
-  document.title = `${url} — Resporeview`;
+}
+
+/** Sync a navigation the page made by itself, within the loop-protection budget. */
+function syncAutoNavigation(url: string, excludeDeviceId: string): void {
+  const slot = takeAutoNavSlot(autoNavHistory, performance.now());
+  autoNavHistory = slot.history;
+  if (slot.allowed) syncNavigation(url, excludeDeviceId);
+}
+
+/**
+ * Once every frame followed the same redirect (example.com → www.example.com),
+ * show that URL in the address bar. Nothing navigates.
+ */
+function adoptSettledUrl(): void {
+  const all = [...cards.values()];
+  const url = all[0]?.getUrl();
+  if (!url || url === currentUrl) return;
+  if (all.every((card) => !card.isLoading() && card.getUrl() === url)) setCurrentUrl(url);
 }
 
 /**
@@ -209,20 +236,21 @@ function onFrameMessage(event: MessageEvent): void {
         syncScroll: settings.syncScroll,
         syncNav: settings.syncNav,
       });
-      // Align freshly loaded frames with the group's current scroll position.
-      if (settings.syncScroll) {
-        entry.card.postMessage({
-          type: FRAME_APPLY_SCROLL,
-          ratioX: lastScrollRatios.ratioX,
-          ratioY: lastScrollRatios.ratioY,
-        });
-      }
-      // Redirect handling: the reporting frame landed somewhere else — sync
-      // the group. Frames WE navigated report the same URL, which the
-      // equality check (plus the NAV cooldown) keeps from re-triggering.
+      const normalized = normalizeUrl(data.url);
+      if (!normalized) return;
+      // Loads WE started, and their redirects, are never pushed to the other
+      // frames; each frame follows its own. Anything else is the page moving on
+      // (form submit, script navigation, bfcache restore).
+      const viewerInitiated = entry.card.noteLoaded(normalized, performance.now());
       if (settings.syncNav) {
-        const normalized = normalizeUrl(data.url);
-        if (normalized && normalized !== currentUrl) syncNavigation(normalized, entry.device.id);
+        if (viewerInitiated) adoptSettledUrl();
+        else if (normalized !== currentUrl) syncAutoNavigation(normalized, entry.device.id);
+      }
+      // Align a frame that (re)loaded the group's page with its scroll position.
+      // At the top there is nothing to restore, and #fragment targets must win.
+      const { ratioX, ratioY } = lastScrollRatios;
+      if (settings.syncScroll && (ratioX > 0 || ratioY > 0) && (viewerInitiated || normalized === currentUrl)) {
+        entry.card.postMessage({ type: FRAME_APPLY_SCROLL, ratioX, ratioY });
       }
       return;
     }
@@ -231,16 +259,21 @@ function onFrameMessage(event: MessageEvent): void {
       const entry = findCardEntry(data.deviceId);
       if (!entry || !entry.card.hasSource(event.source)) return;
       const normalized = normalizeUrl(data.url);
-      if (!normalized || normalized === currentUrl) return;
-      if (!shouldSyncNavigation(normalized, navState, Date.now())) return;
-      syncNavigation(normalized, entry.device.id);
+      if (!normalized) return;
+      if (entry.card.noteNavigated(normalized, data.userInitiated, performance.now())) {
+        adoptSettledUrl();
+        return;
+      }
+      if (normalized === currentUrl) return;
+      if (data.userInitiated) syncNavigation(normalized, entry.device.id);
+      else syncAutoNavigation(normalized, entry.device.id);
       return;
     }
     case FRAME_SCROLL: {
-      lastScrollRatios = { ratioX: data.ratioX, ratioY: data.ratioY };
       if (!settings.syncScroll) return;
       const entry = findCardEntry(data.deviceId);
       if (!entry || !entry.card.hasSource(event.source)) return;
+      lastScrollRatios = { ratioX: data.ratioX, ratioY: data.ratioY };
       for (const [id, card] of cards) {
         if (id === entry.device.id) continue;
         card.postMessage({ type: FRAME_APPLY_SCROLL, ratioX: data.ratioX, ratioY: data.ratioY });
@@ -256,10 +289,7 @@ async function loadFromInput(raw: string): Promise<void> {
     topbar?.setUrlError(parsed.message);
     return;
   }
-  topbar?.setUrlError('');
-  topbar?.setUrl(parsed.href);
-  currentUrl = parsed.href;
-  navState = rememberNavigation(currentUrl, Date.now());
+  setCurrentUrl(parsed.href);
   await confirmDnrRules();
   loadUrlIntoFrames();
 }
@@ -281,9 +311,16 @@ function onZoomFit(): void {
     deviceWidths: devices.map((device) => device.width),
     gap: CARD_GAP_PX,
     cardChrome: CARD_CHROME_PX,
+    minCardWidth: CARD_MIN_WIDTH_PX,
   });
   applyZoom(zoom);
   topbar?.setZoom(settings.zoom);
+  persist(saveSettings(settings));
+}
+
+function onZoomReset(): void {
+  applyZoom(1);
+  topbar?.setZoom(1);
   persist(saveSettings(settings));
 }
 
@@ -346,13 +383,14 @@ function updateCaptureUi(): void {
 }
 
 async function captureDevice(card: DeviceCard, device: DevicePreset, mode: ScreenshotOutputMode): Promise<void> {
-  if (capturing) return;
+  if (capturing || !canvas) return;
   capturing = true;
   updateCaptureUi();
   const toast: ToastHandle = showToast(mode === 'clipboard' ? 'Copying device PNG…' : 'Capturing device PNG…');
   try {
     const filename = await captureDeviceFrame({
       clipElement: card.getClipElement(),
+      canvasEl: canvas,
       url: currentUrl,
       deviceName: device.name,
       width: device.width,
@@ -403,10 +441,7 @@ async function captureCanvas(mode: ScreenshotOutputMode): Promise<void> {
 // ── Reload / presets / shortcuts ────────────────────────────────────────────
 
 function reloadAll(): void {
-  void confirmDnrRules().then(() => {
-    navState = rememberNavigation(currentUrl, Date.now());
-    loadUrlIntoFrames();
-  });
+  void confirmDnrRules().then(() => loadUrlIntoFrames());
 }
 
 function exportPresets(): void {
@@ -436,7 +471,7 @@ function applyImport(imported: DevicePreset[], mode: 'merge' | 'replace'): void 
   const added = result.devices.slice(result.devices.length - result.added);
   for (const device of added) {
     addCard(device);
-    cards.get(device.id)?.setUrl(currentUrl);
+    cards.get(device.id)?.loadUrl(currentUrl);
   }
   updateEmptyNote();
   showToast(
@@ -444,6 +479,23 @@ function applyImport(imported: DevicePreset[], mode: 'merge' | 'replace'): void 
       ? `Merged ${result.added} new device(s), skipped ${result.skipped} duplicate(s)`
       : `Merged ${result.added} new device(s)`,
     4000,
+  );
+}
+
+function openAddDevice(): void {
+  if (addDialogOpen) return;
+  addDialogOpen = true;
+  openAddDeviceDialog(
+    (device) => {
+      devices.push(device);
+      persist(saveDevices(devices));
+      addCard(device);
+      cards.get(device.id)?.loadUrl(currentUrl);
+      updateEmptyNote();
+    },
+    () => {
+      addDialogOpen = false;
+    },
   );
 }
 
@@ -475,7 +527,7 @@ function showHelp(): void {
 }
 
 function onKeydown(event: KeyboardEvent): void {
-  if (capturing || presetsDialogOpen || helpDialogOpen) return;
+  if (capturing || addDialogOpen || presetsDialogOpen || helpDialogOpen) return;
   const match = matchShortcut(event, document.activeElement);
   if (!match) return;
   event.preventDefault();
@@ -492,6 +544,9 @@ function onKeydown(event: KeyboardEvent): void {
     case 'fit-zoom':
       onZoomFit();
       return;
+    case 'reset-zoom':
+      onZoomReset();
+      return;
     case 'toggle-layout':
       changeLayout(settings.layout === 'row' ? 'wrap' : 'row');
       return;
@@ -501,12 +556,24 @@ function onKeydown(event: KeyboardEvent): void {
     case 'toggle-mobile-ua':
       toggleMobileUa();
       return;
+    case 'toggle-sync-scroll':
+      toggleSyncScroll();
+      return;
+    case 'toggle-sync-nav':
+      toggleSyncNav();
+      return;
+    case 'add-device':
+      openAddDevice();
+      return;
     case 'open-presets':
       openPresets();
       return;
     case 'show-help':
       showHelp();
       return;
+    default:
+      // Compile error here = a shortcut was added to the table but not wired up.
+      match.action satisfies never;
   }
 }
 
@@ -519,11 +586,7 @@ function buildShell(): void {
     onReloadAll: reloadAll,
     onZoomInput,
     onZoomCommit: () => persist(saveSettings(settings)),
-    onZoomReset: () => {
-      applyZoom(1);
-      topbar?.setZoom(1);
-      persist(saveSettings(settings));
-    },
+    onZoomReset,
     onZoomFit,
     onLayoutChange: changeLayout,
     onToggleSyncScroll: toggleSyncScroll,
@@ -532,20 +595,17 @@ function buildShell(): void {
     onCaptureCanvas: (copyToClipboard) => void captureCanvas(copyToClipboard ? 'clipboard' : 'download'),
     onOpenPresets: openPresets,
     onShowHelp: showHelp,
-    onAddDevice: () => {
-      openAddDeviceDialog((device) => {
-        devices.push(device);
-        persist(saveDevices(devices));
-        addCard(device);
-        cards.get(device.id)?.setUrl(currentUrl);
-        updateEmptyNote();
-      });
-    },
+    onAddDevice: openAddDevice,
     onToggleTheme: toggleTheme,
   });
 
   window.addEventListener('message', onFrameMessage);
   window.addEventListener('keydown', onKeydown);
+  // The background drops this tab's rule when it leaves the viewer; a bfcache
+  // restore does not re-run boot(), so ask for the rule again.
+  window.addEventListener('pageshow', (event) => {
+    if (event.persisted) void confirmDnrRules();
+  });
 
   canvas = el('main', '');
   emptyNote = el(
@@ -563,7 +623,6 @@ function buildShell(): void {
 
 async function boot(): Promise<void> {
   [devices, settings] = await Promise.all([loadDevices(), loadSettings()]);
-  navState = createNavDedupeState();
 
   // Re-validate the ?url= hand-off (only http/https survives normalization).
   const requested = new URLSearchParams(location.search).get('url') ?? '';

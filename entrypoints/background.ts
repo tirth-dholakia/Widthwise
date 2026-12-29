@@ -16,6 +16,26 @@ export default defineBackground(() => {
     });
   }
 
+  function dropViewerRules(tabId: number): void {
+    browser.declarativeNetRequest.updateSessionRules({ removeRuleIds: [tabId] }).catch((error: unknown) => {
+      console.warn(`[Resporeview] failed to clean up rules for tab ${tabId}:`, error);
+    });
+  }
+
+  /** captureVisibleTab shoots whichever tab is in front, so make sure it is the viewer. */
+  async function assertViewerInFront(tabId: number): Promise<void> {
+    const tab = await browser.tabs.get(tabId);
+    if (!tab.active) throw new Error('Keep the Resporeview tab in front while capturing.');
+  }
+
+  /** Checked before AND after: the user may switch tabs while the capture runs. */
+  async function captureViewerTab(tabId: number, windowId: number): Promise<string> {
+    await assertViewerInFront(tabId);
+    const dataUrl = await browser.tabs.captureVisibleTab(windowId, { format: 'png' });
+    await assertViewerInFront(tabId);
+    return dataUrl;
+  }
+
   browser.action.onClicked.addListener((clickedTab) => {
     void (async () => {
       // Restricted pages (chrome://, edge://, …) fall back to the empty viewer state.
@@ -35,13 +55,11 @@ export default defineBackground(() => {
     })();
   });
 
-  // Session rules are per-tab; drop the rule when its viewer tab closes.
-  browser.tabs.onRemoved.addListener((closedTabId) => {
-    browser.declarativeNetRequest.updateSessionRules({ removeRuleIds: [closedTabId] }).catch(
-      (error: unknown) => {
-        console.warn(`[Resporeview] failed to clean up rules for tab ${closedTabId}:`, error);
-      },
-    );
+  // Session rules are per-tab; drop the rule when its viewer tab closes, or when
+  // the tab browses elsewhere: other sites must keep their CSP and framing headers.
+  browser.tabs.onRemoved.addListener(dropViewerRules);
+  browser.tabs.onUpdated.addListener((tabId, changeInfo) => {
+    if (changeInfo.url && !changeInfo.url.startsWith(viewerPageUrl)) dropViewerRules(tabId);
   });
 
   // Both messages are only accepted from our own viewer page running in a real tab.
@@ -69,13 +87,14 @@ export default defineBackground(() => {
     // Screenshot capture: captureVisibleTab works with the existing <all_urls>
     // host permission — no extra permissions, no chrome.debugger.
     if (isCaptureVisibleTabMessage(message)) {
+      const tabId = sender.tab?.id;
       const windowId = sender.tab?.windowId;
-      if (!fromViewerTab || typeof windowId !== 'number') {
+      if (!fromViewerTab || typeof tabId !== 'number' || typeof windowId !== 'number') {
         sendResponse({ ok: false, error: 'CAPTURE_VISIBLE_TAB is only accepted from a viewer tab.' });
         return;
       }
-      browser.tabs.captureVisibleTab(windowId, { format: 'png' }).then(
-        (dataUrl: string) => sendResponse({ ok: true, dataUrl }),
+      captureViewerTab(tabId, windowId).then(
+        (dataUrl) => sendResponse({ ok: true, dataUrl }),
         (error: unknown) =>
           sendResponse({
             ok: false,

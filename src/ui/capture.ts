@@ -19,6 +19,7 @@ import { CAPTURE_VISIBLE_TAB } from '../types/messages';
 import {
   buildScreenshotFilename,
   computeCropRect,
+  intersectRects,
   planCanvasTiles,
   type CropRect,
   type Rect,
@@ -69,6 +70,17 @@ async function requestCaptureDataUrl(): Promise<string> {
     throw new Error(response?.error ?? 'The screen capture request failed.');
   }
   return response.dataUrl;
+}
+
+/** The full window: what captureVisibleTab captures and what DOM rects are relative to. */
+function windowViewport(): Size {
+  return { width: window.innerWidth, height: window.innerHeight };
+}
+
+/** Visible client area of the scrolling canvas (scrollbars and topbar excluded). */
+function canvasClientRect(canvasEl: HTMLElement): Rect {
+  const { x, y } = canvasEl.getBoundingClientRect();
+  return { x, y, width: canvasEl.clientWidth, height: canvasEl.clientHeight };
 }
 
 function canvasToBlob(canvas: HTMLCanvasElement): Promise<Blob> {
@@ -156,6 +168,8 @@ async function runExclusive<T>(task: () => Promise<T>): Promise<T> {
 export interface CaptureDeviceOptions extends CaptureFeedbackHooks {
   /** The device card's iframe clip container (the rendered page viewport). */
   clipElement: HTMLElement;
+  /** The scrollable canvas; anything outside its client area is hidden page chrome. */
+  canvasEl: HTMLElement;
   url: string;
   deviceName: string;
   width: number;
@@ -170,7 +184,7 @@ export interface CaptureDeviceOptions extends CaptureFeedbackHooks {
  */
 export async function captureDeviceFrame(options: CaptureDeviceOptions): Promise<string> {
   return runExclusive(async () => {
-    const { clipElement } = options;
+    const { clipElement, canvasEl } = options;
     clipElement.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
     await waitForPaint();
 
@@ -184,11 +198,13 @@ export async function captureDeviceFrame(options: CaptureDeviceOptions): Promise
     }
 
     const image = await decodeImage(dataUrl);
-    const rect: Rect = clipElement.getBoundingClientRect();
+    // A tall device can be scrolled partly under the topbar; keep only the part
+    // that is really visible inside the canvas.
+    const rect = intersectRects(clipElement.getBoundingClientRect(), canvasClientRect(canvasEl));
     const dpr = window.devicePixelRatio > 0 ? window.devicePixelRatio : 1;
     const crop = computeCropRect(
       rect,
-      { width: window.innerWidth, height: window.innerHeight },
+      windowViewport(),
       dpr,
       { width: image.naturalWidth, height: image.naturalHeight },
     );
@@ -244,9 +260,7 @@ export async function captureFullCanvas(options: CaptureCanvasOptions): Promise<
 
     // Crop the canvas's client area — its own scrollbars are excluded because
     // clientWidth/Height stop short of the scrollbar gutters.
-    const canvasRect = canvasEl.getBoundingClientRect();
-    const cropRect: Rect = { x: canvasRect.x, y: canvasRect.y, width: viewW, height: viewH };
-    const viewport: Size = { width: viewW, height: viewH };
+    const cropRect = canvasClientRect(canvasEl);
 
     // Stitched bitmap covers exactly the captured region, at DPR scale for
     // HiDPI-sharp output.
@@ -288,7 +302,7 @@ export async function captureFullCanvas(options: CaptureCanvasOptions): Promise<
         lastCaptureAt = performance.now();
 
         const image = await decodeImage(dataUrl);
-        const crop = computeCropRect(cropRect, viewport, dpr, {
+        const crop = computeCropRect(cropRect, windowViewport(), dpr, {
           width: image.naturalWidth,
           height: image.naturalHeight,
         });

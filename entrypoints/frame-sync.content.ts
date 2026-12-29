@@ -40,9 +40,8 @@ function getNavigationApi(): NavigationLike | null {
 /**
  * Cross-frame sync engine (synchronized scrolling + navigation).
  *
- * Runs in EVERY frame of every page, but exits immediately in top-level
- * windows — it only ever activates inside <iframe>s embedded by the
- * Resaporeview viewer page. All communication is window.postMessage with the
+ * Injected into EVERY frame of every page, but exits immediately unless it is
+ * in an <iframe> embedded directly by the Resporeview viewer page. All communication is window.postMessage with the
  * viewer (no background-worker round-trips, so 60fps scrolling stays cheap):
  *
  * frame → viewer: RESPOREVIEW_READY, RESPOREVIEW_SCROLL, RESPOREVIEW_NAV
@@ -56,12 +55,13 @@ export default defineContentScript({
   allFrames: true,
   runAt: 'document_idle',
   main() {
-    // Never run in normal top-level tabs.
-    if (window.self === window.top) return;
-
-    const extensionOrigin = new URL(browser.runtime.getURL('')).origin;
+    // Never run in normal top-level tabs, nor in frames nested inside a device frame.
     const topWindow = window.top;
-    if (topWindow === null) return;
+    if (topWindow === null || window.self === topWindow || window.parent !== topWindow) return;
+
+    // Embedded frames of ordinary websites: stay silent unless the viewer is the parent.
+    const extensionOrigin = new URL(browser.runtime.getURL('')).origin;
+    if (window.location.ancestorOrigins?.[0] !== extensionOrigin) return;
 
     const postToTop = (message: unknown): void => {
       topWindow.postMessage(message, extensionOrigin);
@@ -111,14 +111,20 @@ export default defineContentScript({
 
     /**
      * Single URL-change reporter: posts RESPOREVIEW_NAV only when syncNav is
-     * enabled and the URL actually moved since the last report.
+     * enabled and the URL actually moved since the last report. A recent user
+     * gesture tells real navigation apart from the page redirecting itself.
      */
     function reportUrlIfChanged(): void {
       if (!syncNav || deviceId === null) return;
       const url = window.location.href;
       if (url === lastReportedUrl) return;
       lastReportedUrl = url;
-      postToTop({ type: FRAME_NAV, deviceId, url });
+      postToTop({
+        type: FRAME_NAV,
+        deviceId,
+        url,
+        userInitiated: navigator.userActivation?.isActive ?? true,
+      });
     }
 
     /** Fallback detector: after any click, give SPA routers a tick to settle. */
@@ -128,6 +134,11 @@ export default defineContentScript({
       }, 0);
     }
 
+    /**
+     * Runs in the bubble phase on window, after the page's own handlers, so
+     * defaultPrevented tells whether the browser will really follow the link.
+     * SPA routers prevent the default; their URL change is reported separately.
+     */
     function onAnchorClick(event: MouseEvent): void {
       if (!syncNav || deviceId === null) return;
       if (event.defaultPrevented || event.button !== 0) return;
@@ -144,7 +155,7 @@ export default defineContentScript({
       // The intercepted click owns this URL: record it so the post-click /
       // currententrychange detectors do not re-report the same URL.
       lastReportedUrl = href;
-      postToTop({ type: FRAME_NAV, deviceId, url: href });
+      postToTop({ type: FRAME_NAV, deviceId, url: href, userInitiated: true });
     }
 
     function applyRemoteScroll(ratioX: number, ratioY: number): void {
@@ -173,7 +184,7 @@ export default defineContentScript({
         window.addEventListener('hashchange', reportUrlIfChanged);
         document.addEventListener('click', schedulePostClickCheck, { capture: true });
       }
-      document.addEventListener('click', onAnchorClick, true);
+      window.addEventListener('click', onAnchorClick);
       // bfcache restores keep this document alive — re-introduce ourselves.
       window.addEventListener('pageshow', (event) => {
         if (event.persisted) reportReady();

@@ -55,8 +55,19 @@ describe('computeFitZoom', () => {
   });
 
   it('floors to a whole percent that fits', () => {
-    // needed = 300 + 400 + 16 (gap) + 26 × 2 (chrome) = 768 → 500/768 = 0.651… → 0.65
-    expect(computeFitZoom({ ...base, availableWidth: 500, deviceWidths: [300, 400] })).toBe(0.65);
+    // Only the devices scale: (500 − 16 (gap) − 26 × 2 (chrome)) / 700 = 0.617… → 0.61
+    expect(computeFitZoom({ ...base, availableWidth: 500, deviceWidths: [300, 400] })).toBe(0.61);
+  });
+
+  it('really fits the default devices, including unscalable card headers', () => {
+    const deviceWidths = [390, 768, 1440];
+    for (const minCardWidth of [0, 426]) {
+      for (let availableWidth = 1400; availableWidth < 2700; availableWidth += 7) {
+        const zoom = computeFitZoom({ ...base, availableWidth, deviceWidths, minCardWidth });
+        const used = deviceWidths.reduce((sum, w) => sum + Math.max(minCardWidth, Math.round(w * zoom) + 26), 32);
+        expect(used).toBeLessThanOrEqual(availableWidth);
+      }
+    }
   });
 
   it('clamps at the minimum zoom', () => {

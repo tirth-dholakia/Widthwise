@@ -24,6 +24,18 @@ export interface CropRect {
   height: number;
 }
 
+/** Overlap of two rects; zero-sized when they do not touch. */
+export function intersectRects(a: Rect, b: Rect): Rect {
+  const x = Math.max(a.x, b.x);
+  const y = Math.max(a.y, b.y);
+  return {
+    x,
+    y,
+    width: Math.max(0, Math.min(a.x + a.width, b.x + b.width) - x),
+    height: Math.max(0, Math.min(a.y + a.height, b.y + b.height) - y),
+  };
+}
+
 /**
  * Crop rectangle for a DOM rect against a captured tab bitmap.
  *

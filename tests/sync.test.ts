@@ -1,14 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import {
-  createNavDedupeState,
+  AUTO_NAV_LIMIT,
+  AUTO_NAV_WINDOW_MS,
   fromScrollRatio,
   isEchoSuppressed,
+  isFragmentNavigation,
   isFrameSyncMessage,
   isViewerSyncMessage,
-  NAV_DEDUPE_COOLDOWN_MS,
+  isWithinSettleWindow,
+  LOAD_SETTLE_MS,
   nextSuppressUntil,
-  rememberNavigation,
-  shouldSyncNavigation,
+  takeAutoNavSlot,
   toScrollRatio,
 } from '../src/utils/sync';
 
@@ -72,38 +74,30 @@ describe('echo suppression', () => {
   });
 });
 
-describe('navigation dedupe', () => {
-  const state = { lastUrl: 'https://a.example/', lastAt: 1000 };
-
-  it('rejects the same URL (READY storms after synced navigations)', () => {
-    expect(shouldSyncNavigation('https://a.example/', state, 5000)).toBe(false);
+describe('navigation sync', () => {
+  it('treats navigations shortly after a viewer load as its redirects', () => {
+    expect(isWithinSettleWindow(1000, 1000 + LOAD_SETTLE_MS - 1)).toBe(true);
+    expect(isWithinSettleWindow(1000, 1000 + LOAD_SETTLE_MS)).toBe(false);
+    expect(isWithinSettleWindow(Number.NEGATIVE_INFINITY, 0)).toBe(false);
   });
 
-  it('rejects navigations inside the cooldown window', () => {
-    expect(shouldSyncNavigation('https://b.example/', state, 1000 + NAV_DEDUPE_COOLDOWN_MS - 1)).toBe(false);
+  it('limits page-driven syncs per window, then recovers', () => {
+    let history: number[] = [];
+    for (let i = 0; i < AUTO_NAV_LIMIT; i++) {
+      const slot = takeAutoNavSlot(history, 1000 + i);
+      expect(slot.allowed).toBe(true);
+      history = slot.history;
+    }
+    expect(takeAutoNavSlot(history, 2000).allowed).toBe(false);
+    expect(takeAutoNavSlot(history, 1000 + AUTO_NAV_WINDOW_MS).allowed).toBe(true);
   });
 
-  it('accepts a new URL after the cooldown', () => {
-    expect(shouldSyncNavigation('https://b.example/', state, 1000 + NAV_DEDUPE_COOLDOWN_MS)).toBe(true);
-  });
-
-  it('rejects empty URLs', () => {
-    expect(shouldSyncNavigation('', state, 5000)).toBe(false);
-  });
-
-  it('accepts the first navigation of a fresh state', () => {
-    expect(shouldSyncNavigation('https://x.example/', createNavDedupeState(), Date.now())).toBe(true);
-  });
-
-  it('supports a custom cooldown', () => {
-    expect(shouldSyncNavigation('https://b.example/', state, 1200, 100)).toBe(true);
-  });
-
-  it('rememberNavigation updates state immutably', () => {
-    const before = createNavDedupeState('https://old/');
-    const after = rememberNavigation('https://new/', 42);
-    expect(after).toEqual({ lastUrl: 'https://new/', lastAt: 42 });
-    expect(before).toEqual({ lastUrl: 'https://old/', lastAt: 0 });
+  it('detects fragment-only navigations', () => {
+    expect(isFragmentNavigation('https://a/x', 'https://a/x#top')).toBe(true);
+    expect(isFragmentNavigation('https://a/x#a', 'https://a/x#a')).toBe(true);
+    expect(isFragmentNavigation('https://a/x#a', 'https://a/x')).toBe(false);
+    expect(isFragmentNavigation('https://a/x', 'https://a/y#top')).toBe(false);
+    expect(isFragmentNavigation('', 'https://a/x#top')).toBe(false);
   });
 });
 
@@ -113,7 +107,9 @@ describe('isFrameSyncMessage', () => {
     expect(
       isFrameSyncMessage({ type: 'RESPOREVIEW_SCROLL', deviceId: 'd1', ratioX: 0.5, ratioY: 0.25 }),
     ).toBe(true);
-    expect(isFrameSyncMessage({ type: 'RESPOREVIEW_NAV', deviceId: 'd1', url: 'https://a/' })).toBe(true);
+    expect(
+      isFrameSyncMessage({ type: 'RESPOREVIEW_NAV', deviceId: 'd1', url: 'https://a/', userInitiated: true }),
+    ).toBe(true);
   });
 
   it('rejects malformed payloads', () => {
@@ -121,7 +117,8 @@ describe('isFrameSyncMessage', () => {
     expect(isFrameSyncMessage('nope')).toBe(false);
     expect(isFrameSyncMessage({ type: 'RESPOREVIEW_READY' })).toBe(false);
     expect(isFrameSyncMessage({ type: 'RESPOREVIEW_SCROLL', deviceId: 'd1', ratioX: 0.5 })).toBe(false);
-    expect(isFrameSyncMessage({ type: 'RESPOREVIEW_NAV', url: 'https://a/' })).toBe(false);
+    expect(isFrameSyncMessage({ type: 'RESPOREVIEW_NAV', url: 'https://a/', userInitiated: true })).toBe(false);
+    expect(isFrameSyncMessage({ type: 'RESPOREVIEW_NAV', deviceId: 'd1', url: 'https://a/' })).toBe(false);
     expect(isFrameSyncMessage({ type: 'RESPOREVIEW_INIT', deviceId: 'd1' })).toBe(false); // viewer → frame
     expect(isFrameSyncMessage({ type: 'SOMETHING_ELSE' })).toBe(false);
   });

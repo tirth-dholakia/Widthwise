@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { buildScreenshotFilename, computeCropRect, planCanvasTiles } from './screenshot';
+import {
+  intersectRects, buildScreenshotFilename, computeCropRect, planCanvasTiles } from './screenshot';
 
 describe('computeCropRect', () => {
   const viewport = { width: 1000, height: 800 };
@@ -205,5 +206,23 @@ describe('buildScreenshotFilename', () => {
     expect(
       buildScreenshotFilename({ url: 'https://example.com/', scope: 'canvas', now: new Date(2026, 0, 2, 3, 4, 5) }),
     ).toBe('resporeview-example.com-canvas-20260102-030405.png');
+  });
+});
+
+describe('intersectRects', () => {
+  const canvas = { x: 0, y: 48, width: 1400, height: 752 };
+
+  it('cuts off the part of a device scrolled under the topbar', () => {
+    expect(intersectRects({ x: 28, y: -56, width: 390, height: 844 }, canvas)).toEqual({
+      x: 28,
+      y: 48,
+      width: 390,
+      height: 740,
+    });
+  });
+
+  it('is empty when the rects do not touch', () => {
+    const empty = intersectRects({ x: 0, y: -900, width: 390, height: 844 }, canvas);
+    expect(empty.height).toBe(0);
   });
 });

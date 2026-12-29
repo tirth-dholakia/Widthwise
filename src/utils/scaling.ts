@@ -42,18 +42,28 @@ export interface FitZoomParams {
   gap: number;
   /** Fixed horizontal chrome per card (padding + borders), px. */
   cardChrome: number;
+  /** Narrowest a card can get (its header controls do not scale), px. */
+  minCardWidth?: number;
 }
 
-/** Largest zoom (≤ 1, floored to a whole percent) that fits every card side-by-side. */
+/**
+ * Largest whole-percent zoom (≤ 1) that fits every card side-by-side. Only the
+ * device widths scale: gaps, card chrome and the header minimum stay fixed.
+ * Returns MIN_ZOOM when even that does not fit.
+ */
 export function computeFitZoom(params: FitZoomParams): number {
-  const { availableWidth, deviceWidths, gap, cardChrome } = params;
+  const { availableWidth, deviceWidths, gap, cardChrome, minCardWidth = 0 } = params;
   if (deviceWidths.length === 0 || !Number.isFinite(availableWidth) || availableWidth <= 0) {
     return MAX_ZOOM;
   }
   const gaps = gap * (deviceWidths.length - 1);
-  const chrome = cardChrome * deviceWidths.length;
-  const content = deviceWidths.reduce((sum, width) => sum + Math.max(0, width), 0);
-  const needed = content + gaps + chrome;
-  if (needed <= availableWidth) return MAX_ZOOM;
-  return clampZoom(Math.floor((availableWidth / needed) * 100) / 100);
+  for (let percent = Math.round(MAX_ZOOM * 100); percent > MIN_ZOOM * 100; percent--) {
+    const zoom = percent / 100;
+    const cards = deviceWidths.reduce(
+      (sum, width) => sum + Math.max(minCardWidth, Math.round(Math.max(0, width) * zoom) + cardChrome),
+      0,
+    );
+    if (cards + gaps <= availableWidth) return zoom;
+  }
+  return MIN_ZOOM;
 }
