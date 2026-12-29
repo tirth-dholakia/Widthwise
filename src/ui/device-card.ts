@@ -1,8 +1,10 @@
 import type { DeviceCategory, DevicePreset } from '../types/device';
+import type { OverflowResult } from '../utils/overflow';
 import { computeClipBox } from '../utils/scaling';
 import { isFragmentNavigation, isWithinSettleWindow } from '../utils/sync';
 import { el } from './dom';
 import { createIcon, type IconName } from './icons';
+import { createOverflowPanel } from './overflow-panel';
 
 /**
  * Deliberately omits allow-top-navigation so page frame-busters cannot escape.
@@ -28,6 +30,8 @@ export interface DeviceCardHandlers {
   onScreenshot(): void;
   onCopyScreenshot(): void;
   onRemove(): void;
+  /** Scroll this device to an element listed in its overflow results. */
+  onRevealOverflow(index: number): void;
 }
 
 export interface DeviceCard {
@@ -61,6 +65,9 @@ export interface DeviceCard {
   getClipElement(): HTMLElement;
   /** Enable/disable this card's screenshot control while a capture runs. */
   setCaptureBusy(busy: boolean): void;
+  /** Show or hide the overflow results strip. */
+  setFindOverflow(active: boolean): void;
+  setOverflowResult(result: OverflowResult): void;
 }
 
 /**
@@ -80,6 +87,7 @@ export function createDeviceCard(
   let currentUrl = '';
   let loading = false;
   let viewerLoadedAt = Number.NEGATIVE_INFINITY;
+  let findOverflow = false;
 
   const card = el('article', 'card w-fit');
 
@@ -159,6 +167,7 @@ export function createDeviceCard(
   header.append(badge, nameInput, sizeWrap, rotateBtn, screenshotBtn, copyBtn, removeBtn);
 
   // ── Scaled viewport ───────────────────────────────────────────────────────
+  const overflowPanel = createOverflowPanel((index) => handlers.onRevealOverflow(index));
   const body = el('div', 'canvas-grid bg-zinc-100 p-3 dark:bg-zinc-950');
   const clip = el('div', 'overflow-hidden rounded-sm border border-zinc-400/60 dark:border-zinc-700');
   const frame = document.createElement('iframe');
@@ -173,7 +182,7 @@ export function createDeviceCard(
   );
   clip.append(placeholder);
   body.append(clip);
-  card.append(header, body);
+  card.append(header, overflowPanel.el, body);
 
   function layout(): void {
     const box = computeClipBox(device, currentZoom);
@@ -187,9 +196,14 @@ export function createDeviceCard(
     placeholder.style.height = `${box.height}px`;
   }
 
+  function renderOverflowPanel(): void {
+    overflowPanel.setVisible(findOverflow && currentUrl !== '');
+  }
+
   function navigate(url: string, forceLoad: boolean): void {
     const fragmentOnly = isFragmentNavigation(currentUrl, url);
     currentUrl = url;
+    renderOverflowPanel();
     if (!url) {
       loading = false;
       frame.removeAttribute('src');
@@ -202,6 +216,7 @@ export function createDeviceCard(
     // the iframe is what forces a real load.
     if (fragmentOnly && forceLoad) frame.remove();
     loading = !fragmentOnly || forceLoad;
+    if (loading) overflowPanel.setResult(null);
     frame.setAttribute('src', url);
     if (frame.parentElement !== clip) clip.append(frame);
   }
@@ -240,6 +255,7 @@ export function createDeviceCard(
       if (loading) viewerLoadedAt = now;
       loading = false;
       currentUrl = url;
+      overflowPanel.setResult(null); // a new document reports its own results
       return viewerInitiated;
     },
     noteNavigated(url, userInitiated, now) {
@@ -270,6 +286,14 @@ export function createDeviceCard(
     setCaptureBusy(busy) {
       screenshotBtn.disabled = busy;
       copyBtn.disabled = busy;
+    },
+    setFindOverflow(active) {
+      if (active && !findOverflow) overflowPanel.setResult(null);
+      findOverflow = active;
+      renderOverflowPanel();
+    },
+    setOverflowResult(result) {
+      overflowPanel.setResult(result);
     },
   };
 

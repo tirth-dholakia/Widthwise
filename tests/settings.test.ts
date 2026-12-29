@@ -10,6 +10,7 @@ describe('normalizeSettings', () => {
       syncScroll: true,
       syncNav: true,
       mobileUa: false,
+      findOverflow: false,
     });
     expect(normalizeSettings(undefined)).toEqual(normalizeSettings(null));
     expect(normalizeSettings('junk')).toEqual(normalizeSettings(null));
@@ -23,6 +24,7 @@ describe('normalizeSettings', () => {
       syncScroll: true,
       syncNav: true,
       mobileUa: false,
+      findOverflow: false,
     });
   });
 
@@ -31,6 +33,7 @@ describe('normalizeSettings', () => {
     expect(settings.syncScroll).toBe(false);
     expect(settings.syncNav).toBe(false);
     expect(settings.mobileUa).toBe(true);
+    expect(normalizeSettings({ findOverflow: true }).findOverflow).toBe(true);
   });
 
   it('repairs corrupt values field by field', () => {

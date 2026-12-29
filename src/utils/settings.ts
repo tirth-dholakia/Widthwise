@@ -22,5 +22,7 @@ export function normalizeSettings(stored: unknown): ViewerSettings {
       typeof value.syncScroll === 'boolean' ? value.syncScroll : DEFAULT_SETTINGS.syncScroll,
     syncNav: typeof value.syncNav === 'boolean' ? value.syncNav : DEFAULT_SETTINGS.syncNav,
     mobileUa: typeof value.mobileUa === 'boolean' ? value.mobileUa : DEFAULT_SETTINGS.mobileUa,
+    findOverflow:
+      typeof value.findOverflow === 'boolean' ? value.findOverflow : DEFAULT_SETTINGS.findOverflow,
   };
 }

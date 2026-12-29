@@ -25,8 +25,11 @@ import {
   FRAME_CONFIG,
   FRAME_INIT,
   FRAME_NAV,
+  FRAME_OVERFLOW,
   FRAME_READY,
   FRAME_SCROLL,
+  FRAME_SHOW_OVERFLOW,
+  type FrameSettings,
 } from '../../src/utils/sync';
 import { normalizeUrl, parseUrlInput } from '../../src/utils/url';
 
@@ -111,6 +114,9 @@ function cardHandlers(device: DevicePreset): DeviceCardHandlers {
       const current = cards.get(device.id);
       if (current) void captureDevice(current, device, 'clipboard');
     },
+    onRevealOverflow(index) {
+      card()?.postMessage({ type: FRAME_SHOW_OVERFLOW, index });
+    },
     onRemove() {
       card()?.el.remove();
       cards.delete(device.id);
@@ -126,6 +132,7 @@ function addCard(device: DevicePreset): void {
   // Frames start without a URL; loadUrlIntoFrames() sets src after the
   // background confirms this tab's DNR session rule.
   const card = createDeviceCard(device, settings.zoom, cardHandlers(device));
+  card.setFindOverflow(settings.findOverflow);
   cards.set(device.id, card);
   canvas?.append(card.el);
 }
@@ -217,6 +224,15 @@ function adoptSettledUrl(): void {
   if (all.every((card) => !card.isLoading() && card.getUrl() === url)) setCurrentUrl(url);
 }
 
+function frameSettings(device: DevicePreset): FrameSettings {
+  return {
+    syncScroll: settings.syncScroll,
+    syncNav: settings.syncNav,
+    findOverflow: settings.findOverflow,
+    overlayScrollbars: (device.category ?? 'desktop') !== 'desktop',
+  };
+}
+
 /**
  * Viewer side of the postMessage sync bridge. Every message must match a
  * known frame (event.source is one of OUR iframes' contentWindows) — pages in
@@ -233,8 +249,7 @@ function onFrameMessage(event: MessageEvent): void {
       entry.card.postMessage({
         type: FRAME_INIT,
         deviceId: entry.device.id,
-        syncScroll: settings.syncScroll,
-        syncNav: settings.syncNav,
+        ...frameSettings(entry.device),
       });
       const normalized = normalizeUrl(data.url);
       if (!normalized) return;
@@ -267,6 +282,13 @@ function onFrameMessage(event: MessageEvent): void {
       if (normalized === currentUrl) return;
       if (data.userInitiated) syncNavigation(normalized, entry.device.id);
       else syncAutoNavigation(normalized, entry.device.id);
+      return;
+    }
+    case FRAME_OVERFLOW: {
+      if (!settings.findOverflow) return;
+      const entry = findCardEntry(data.deviceId);
+      if (!entry || !entry.card.hasSource(event.source)) return;
+      entry.card.setOverflowResult({ pagePx: data.pagePx, total: data.total, items: data.items });
       return;
     }
     case FRAME_SCROLL: {
@@ -338,26 +360,31 @@ function changeLayout(layout: LayoutMode): void {
 }
 
 /** Live config push to all mounted frames — toggling never reloads them. */
-function broadcastSyncConfig(): void {
-  const message = {
-    type: FRAME_CONFIG,
-    syncScroll: settings.syncScroll,
-    syncNav: settings.syncNav,
-  };
-  for (const card of cards.values()) card.postMessage(message);
+function broadcastConfig(): void {
+  for (const device of devices) {
+    cards.get(device.id)?.postMessage({ type: FRAME_CONFIG, ...frameSettings(device) });
+  }
 }
 
 function toggleSyncScroll(): void {
   settings.syncScroll = !settings.syncScroll;
   topbar?.setSyncScroll(settings.syncScroll);
-  broadcastSyncConfig();
+  broadcastConfig();
   persist(saveSettings(settings));
 }
 
 function toggleSyncNav(): void {
   settings.syncNav = !settings.syncNav;
   topbar?.setSyncNav(settings.syncNav);
-  broadcastSyncConfig();
+  broadcastConfig();
+  persist(saveSettings(settings));
+}
+
+function toggleFindOverflow(): void {
+  settings.findOverflow = !settings.findOverflow;
+  topbar?.setFindOverflow(settings.findOverflow);
+  for (const card of cards.values()) card.setFindOverflow(settings.findOverflow);
+  broadcastConfig();
   persist(saveSettings(settings));
 }
 
@@ -562,6 +589,9 @@ function onKeydown(event: KeyboardEvent): void {
     case 'toggle-sync-nav':
       toggleSyncNav();
       return;
+    case 'toggle-overflow':
+      toggleFindOverflow();
+      return;
     case 'add-device':
       openAddDevice();
       return;
@@ -592,6 +622,7 @@ function buildShell(): void {
     onToggleSyncScroll: toggleSyncScroll,
     onToggleSyncNav: toggleSyncNav,
     onToggleMobileUa: toggleMobileUa,
+    onToggleOverflow: toggleFindOverflow,
     onCaptureCanvas: (copyToClipboard) => void captureCanvas(copyToClipboard ? 'clipboard' : 'download'),
     onOpenPresets: openPresets,
     onShowHelp: showHelp,
@@ -635,6 +666,7 @@ async function boot(): Promise<void> {
   topbar?.setSyncScroll(settings.syncScroll);
   topbar?.setSyncNav(settings.syncNav);
   topbar?.setMobileUa(settings.mobileUa);
+  topbar?.setFindOverflow(settings.findOverflow);
   topbar?.setUrl(currentUrl);
   renderCards();
 

@@ -7,6 +7,8 @@
  * see entrypoints/frame-sync.content.ts.
  */
 
+import { isOverflowResult, type OverflowResult } from './overflow';
+
 // ── Message contracts ───────────────────────────────────────────────────────
 
 export const FRAME_READY = 'RESPOREVIEW_READY' as const;
@@ -15,6 +17,17 @@ export const FRAME_SCROLL = 'RESPOREVIEW_SCROLL' as const;
 export const FRAME_APPLY_SCROLL = 'RESPOREVIEW_APPLY_SCROLL' as const;
 export const FRAME_NAV = 'RESPOREVIEW_NAV' as const;
 export const FRAME_CONFIG = 'RESPOREVIEW_CONFIG' as const;
+export const FRAME_OVERFLOW = 'RESPOREVIEW_OVERFLOW' as const;
+export const FRAME_SHOW_OVERFLOW = 'RESPOREVIEW_SHOW_OVERFLOW' as const;
+
+/** Per-device settings a frame needs; sent with INIT and on every change. */
+export interface FrameSettings {
+  syncScroll: boolean;
+  syncNav: boolean;
+  findOverflow: boolean;
+  /** The emulated device draws scrollbars over the page (phones, tablets). */
+  overlayScrollbars: boolean;
+}
 
 /** frame → viewer: a device frame booted (initial load or bfcache restore). */
 export interface FrameReadyMessage {
@@ -23,11 +36,9 @@ export interface FrameReadyMessage {
 }
 
 /** viewer → frame: registers the frame with the sync engine. */
-export interface FrameInitMessage {
+export interface FrameInitMessage extends FrameSettings {
   type: typeof FRAME_INIT;
   deviceId: string;
-  syncScroll: boolean;
-  syncNav: boolean;
 }
 
 /** frame → viewer: the frame's document scrolled. */
@@ -55,16 +66,39 @@ export interface FrameNavMessage {
 }
 
 /** viewer → frame: live config update (no reload needed). */
-export interface ViewerConfigMessage {
+export interface ViewerConfigMessage extends FrameSettings {
   type: typeof FRAME_CONFIG;
-  syncScroll: boolean;
-  syncNav: boolean;
+}
+
+/** frame → viewer: overflow finder results; sent whenever they change. */
+export interface FrameOverflowMessage extends OverflowResult {
+  type: typeof FRAME_OVERFLOW;
+  deviceId: string;
+}
+
+/** viewer → frame: scroll to an element from the last overflow results. */
+export interface FrameShowOverflowMessage {
+  type: typeof FRAME_SHOW_OVERFLOW;
+  index: number;
 }
 
 /** Messages flowing frame → viewer. */
-export type FrameSyncMessage = FrameReadyMessage | FrameScrollMessage | FrameNavMessage;
+export type FrameSyncMessage = FrameReadyMessage | FrameScrollMessage | FrameNavMessage | FrameOverflowMessage;
 /** Messages flowing viewer → frame. */
-export type ViewerSyncMessage = FrameInitMessage | FrameApplyScrollMessage | ViewerConfigMessage;
+export type ViewerSyncMessage =
+  | FrameInitMessage
+  | FrameApplyScrollMessage
+  | ViewerConfigMessage
+  | FrameShowOverflowMessage;
+
+function hasFrameSettings(message: Record<string, unknown>): boolean {
+  return (
+    typeof message.syncScroll === 'boolean' &&
+    typeof message.syncNav === 'boolean' &&
+    typeof message.findOverflow === 'boolean' &&
+    typeof message.overlayScrollbars === 'boolean'
+  );
+}
 
 export function isFrameSyncMessage(value: unknown): value is FrameSyncMessage {
   if (typeof value !== 'object' || value === null) return false;
@@ -84,6 +118,8 @@ export function isFrameSyncMessage(value: unknown): value is FrameSyncMessage {
         typeof message.url === 'string' &&
         typeof message.userInitiated === 'boolean'
       );
+    case FRAME_OVERFLOW:
+      return typeof message.deviceId === 'string' && isOverflowResult(message);
     default:
       return false;
   }
@@ -94,15 +130,13 @@ export function isViewerSyncMessage(value: unknown): value is ViewerSyncMessage 
   const message = value as Record<string, unknown>;
   switch (message.type) {
     case FRAME_INIT:
-      return (
-        typeof message.deviceId === 'string' &&
-        typeof message.syncScroll === 'boolean' &&
-        typeof message.syncNav === 'boolean'
-      );
+      return typeof message.deviceId === 'string' && hasFrameSettings(message);
     case FRAME_APPLY_SCROLL:
       return typeof message.ratioX === 'number' && typeof message.ratioY === 'number';
     case FRAME_CONFIG:
-      return typeof message.syncScroll === 'boolean' && typeof message.syncNav === 'boolean';
+      return hasFrameSettings(message);
+    case FRAME_SHOW_OVERFLOW:
+      return Number.isInteger(message.index);
     default:
       return false;
   }

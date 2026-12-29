@@ -39,8 +39,14 @@ Preview and test any webpage across **mobile, tablet, and desktop breakpoints si
   - Versioned envelope: `{ schema: 'resporeview.presets', version: 1, exportedAt: ISO-8601, devices: [{ name, width, height, category }] }`; export downloads `resporeview-presets-<timestamp>.json`.
   - Strict import validation: exact types, whole pixels within 100–4096, known categories, ≤100 devices — the whole file is rejected with a specific message (including the offending device index) if anything is malformed.
   - The dialog offers file picking, a validation status line, and **Merge** (append non-duplicates; duplicates = same name case-insensitively + exact size) or **Replace** (overwrite the device list), both persisted and reflected live in the canvas.
-- **Keyboard shortcuts** (`src/utils/shortcuts.ts`): **Shift+S** canvas capture (download), **Shift+C** canvas to clipboard, **R** reload all, **F** fit zoom, **0** reset zoom, **L** row/wrap, **T** theme, **U** mobile UA, **S** sync scroll, **N** sync nav, **A** add device, **P** presets, **?** cheat sheet. Matching is pure and guarded: ignored while typing in inputs/textareas/selects/contenteditable, and when Ctrl/Alt/Meta is held (browser shortcuts win); plain shortcuts refuse Shift. A compact cheat-sheet dialog (`?` or the `keyboard` topbar button) lists everything; shortcuts are disabled while a capture runs or a dialog is open.
+- **Keyboard shortcuts** (`src/utils/shortcuts.ts`): **Shift+S** canvas capture (download), **Shift+C** canvas to clipboard, **R** reload all, **F** fit zoom, **0** reset zoom, **L** row/wrap, **T** theme, **U** mobile UA, **S** sync scroll, **N** sync nav, **O** overflow finder, **A** add device, **P** presets, **?** cheat sheet. Matching is pure and guarded: ignored while typing in inputs/textareas/selects/contenteditable, and when Ctrl/Alt/Meta is held (browser shortcuts win); plain shortcuts refuse Shift. A compact cheat-sheet dialog (`?` or the `keyboard` topbar button) lists everything; shortcuts are disabled while a capture runs or a dialog is open.
 - **Bundled icons.** Google Material Symbols Sharp SVGs are generated into `src/ui/icons.gen.ts` — no external font/CDN requests (MV3 compliant). All DOM is built with `createElement`/`textContent`; user-supplied URLs and names never touch `innerHTML`.
+
+### Overflow finder
+- **Find what makes a page scroll sideways.** Toggle it in the top bar or press **O**. Each device outlines the elements that reach past its viewport and lists them under the card header with how far they stick out; click one to scroll to it. Results update as the page or device size changes.
+- **Only real causes.** Fixed elements and anything cut off or scrolled inside its own container are ignored, and content that just fills an overflowing parent is not listed separately. Pages that hide sideways overflow (`overflow-x: hidden`) count as clean, because they cannot scroll.
+- **Device-aware scrollbars.** Phones and tablets draw scrollbars over the page, so `100vw` elements are only reported on desktop devices.
+- **Limits.** Overflow from `::before` / `::after`, margins or shadow DOM is measured, but shown as "Cause not found". Outlines are part of the page view, so they appear in screenshots.
 
 ## Commands
 
@@ -69,6 +75,8 @@ npm run compile    # wxt prepare + tsc --noEmit
 | `src/utils/url.ts` | URL validation & normalization (pure) |
 | `src/utils/scaling.ts` | Zoom clamp, clip-box math, rotation, fit-to-width (pure) |
 | `src/utils/sync.ts` | Scroll ratio math, echo suppression, nav dedupe, message type guards (pure) |
+| `src/utils/overflow.ts` | Overflow measurements, labels, summaries, result validation (pure) |
+| `src/frame/overflow-finder.ts` | Overflow finder inside device frames: DOM scan, outlines, rescans |
 | `src/utils/screenshot.ts` | Crop rect math, canvas tile planning, screenshot filenames (pure) |
 | `src/utils/presets.ts` | Preset export envelope, strict import validation, merge logic (pure) |
 | `src/utils/shortcuts.ts` | Keyboard shortcut table, input-focus guards, matcher (pure) |
@@ -85,9 +93,12 @@ npm run compile    # wxt prepare + tsc --noEmit
 ```
 frame → viewer: RESPOREVIEW_READY {url}          RESPOREVIEW_SCROLL {deviceId, ratioX, ratioY}
                 RESPOREVIEW_NAV {deviceId, url, userInitiated}
-viewer → frame: RESPOREVIEW_INIT {deviceId, syncScroll, syncNav}
+                RESPOREVIEW_OVERFLOW {deviceId, pagePx, total, items: [{label, px}]}
+viewer → frame: RESPOREVIEW_INIT {deviceId, ...settings}
                 RESPOREVIEW_APPLY_SCROLL {ratioX, ratioY}
-                RESPOREVIEW_CONFIG {syncScroll, syncNav}
+                RESPOREVIEW_CONFIG {...settings}
+                RESPOREVIEW_SHOW_OVERFLOW {index}
+settings = {syncScroll, syncNav, findOverflow, overlayScrollbars}
 ```
 
 Every message is authenticated on both sides: frames only accept messages from `window.top` with the extension's own origin; the viewer only accepts messages whose `event.source` is one of its mounted iframe `contentWindow`s.

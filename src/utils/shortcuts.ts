@@ -14,6 +14,7 @@ export type ShortcutAction =
   | 'toggle-mobile-ua'
   | 'toggle-sync-scroll'
   | 'toggle-sync-nav'
+  | 'toggle-overflow'
   | 'open-presets'
   | 'add-device'
   | 'show-help';
@@ -45,6 +46,7 @@ export const SHORTCUTS: ShortcutDefinition[] = [
   { action: 'toggle-mobile-ua', key: 'u', shift: false, label: 'U', description: 'Toggle mobile UA emulation' },
   { action: 'toggle-sync-scroll', key: 's', shift: false, label: 'S', description: 'Toggle Sync Scroll' },
   { action: 'toggle-sync-nav', key: 'n', shift: false, label: 'N', description: 'Toggle Sync Nav' },
+  { action: 'toggle-overflow', key: 'o', shift: false, label: 'O', description: 'Find sideways overflow' },
   { action: 'open-presets', key: 'p', shift: false, label: 'P', description: 'Open device preset import / export' },
   { action: 'add-device', key: 'a', shift: false, label: 'A', description: 'Open Add Device dialog' },
   { action: 'show-help', key: '?', label: '?', description: 'Show this cheat sheet' },

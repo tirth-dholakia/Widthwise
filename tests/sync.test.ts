@@ -112,6 +112,12 @@ describe('isFrameSyncMessage', () => {
     ).toBe(true);
   });
 
+  it('validates overflow results', () => {
+    const message = { type: 'RESPOREVIEW_OVERFLOW', deviceId: 'd1', pagePx: 9, total: 1, items: [{ label: 'a', px: 9 }] };
+    expect(isFrameSyncMessage(message)).toBe(true);
+    expect(isFrameSyncMessage({ ...message, items: 'nope' })).toBe(false);
+  });
+
   it('rejects malformed payloads', () => {
     expect(isFrameSyncMessage(null)).toBe(false);
     expect(isFrameSyncMessage('nope')).toBe(false);
@@ -127,17 +133,24 @@ describe('isFrameSyncMessage', () => {
 describe('isViewerSyncMessage', () => {
   it('accepts well-formed viewer messages', () => {
     expect(
-      isViewerSyncMessage({ type: 'RESPOREVIEW_INIT', deviceId: 'd1', syncScroll: true, syncNav: false }),
+      isViewerSyncMessage({ type: 'RESPOREVIEW_INIT', deviceId: 'd1', syncScroll: true, syncNav: false, findOverflow: false, overlayScrollbars: true }),
     ).toBe(true);
     expect(isViewerSyncMessage({ type: 'RESPOREVIEW_APPLY_SCROLL', ratioX: 0.5, ratioY: 0.5 })).toBe(true);
-    expect(isViewerSyncMessage({ type: 'RESPOREVIEW_CONFIG', syncScroll: true, syncNav: true })).toBe(true);
+    expect(
+      isViewerSyncMessage({ type: 'RESPOREVIEW_CONFIG', syncScroll: true, syncNav: true, findOverflow: false, overlayScrollbars: true }),
+    ).toBe(true);
+    expect(isViewerSyncMessage({ type: 'RESPOREVIEW_SHOW_OVERFLOW', index: 0 })).toBe(true);
   });
 
   it('rejects malformed payloads', () => {
     expect(isViewerSyncMessage(null)).toBe(false);
     expect(isViewerSyncMessage({ type: 'RESPOREVIEW_INIT', deviceId: 'd1', syncScroll: true })).toBe(false);
     expect(isViewerSyncMessage({ type: 'RESPOREVIEW_APPLY_SCROLL', ratioX: 0.5 })).toBe(false);
-    expect(isViewerSyncMessage({ type: 'RESPOREVIEW_CONFIG', syncScroll: 'yes', syncNav: true })).toBe(false);
+    expect(
+      isViewerSyncMessage({ type: 'RESPOREVIEW_CONFIG', syncScroll: 'yes', syncNav: true, findOverflow: false, overlayScrollbars: true }),
+    ).toBe(false);
+    expect(isViewerSyncMessage({ type: 'RESPOREVIEW_CONFIG', syncScroll: true, syncNav: true })).toBe(false);
+    expect(isViewerSyncMessage({ type: 'RESPOREVIEW_SHOW_OVERFLOW', index: 'x' })).toBe(false);
     expect(isViewerSyncMessage({ type: 'RESPOREVIEW_READY', url: 'https://a/' })).toBe(false); // frame → viewer
     expect(isViewerSyncMessage({ type: 'SOMETHING_ELSE' })).toBe(false);
   });

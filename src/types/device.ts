@@ -28,6 +28,8 @@ export interface ViewerSettings {
   syncNav: boolean;
   /** Emulate a mobile user agent via the viewer tab's DNR session rule. */
   mobileUa: boolean;
+  /** Outline and list the elements that make pages scroll sideways. */
+  findOverflow: boolean;
 }
 
 /** First-launch presets. */
@@ -44,4 +46,5 @@ export const DEFAULT_SETTINGS: ViewerSettings = {
   syncScroll: true,
   syncNav: true,
   mobileUa: false,
+  findOverflow: false,
 };

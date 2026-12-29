@@ -1,16 +1,20 @@
 import { defineContentScript } from '#imports';
+import { createOverflowFinder } from '../src/frame/overflow-finder';
 import {
   FRAME_APPLY_SCROLL,
   FRAME_CONFIG,
   FRAME_INIT,
   FRAME_NAV,
+  FRAME_OVERFLOW,
   FRAME_READY,
   FRAME_SCROLL,
+  FRAME_SHOW_OVERFLOW,
   fromScrollRatio,
   isEchoSuppressed,
   isViewerSyncMessage,
   nextSuppressUntil,
   toScrollRatio,
+  type FrameSettings,
 } from '../src/utils/sync';
 
 /** Only http(s) link clicks are synced; javascript:, mailto:, tel:, data:, … are ignored. */
@@ -38,14 +42,17 @@ function getNavigationApi(): NavigationLike | null {
 }
 
 /**
- * Cross-frame sync engine (synchronized scrolling + navigation).
+ * Cross-frame sync engine (synchronized scrolling + navigation) and host of
+ * the overflow finder.
  *
  * Injected into EVERY frame of every page, but exits immediately unless it is
  * in an <iframe> embedded directly by the Resporeview viewer page. All communication is window.postMessage with the
  * viewer (no background-worker round-trips, so 60fps scrolling stays cheap):
  *
- * frame → viewer: RESPOREVIEW_READY, RESPOREVIEW_SCROLL, RESPOREVIEW_NAV
- * viewer → frame: RESPOREVIEW_INIT, RESPOREVIEW_APPLY_SCROLL, RESPOREVIEW_CONFIG
+ * frame → viewer: RESPOREVIEW_READY, RESPOREVIEW_SCROLL, RESPOREVIEW_NAV,
+ *                 RESPOREVIEW_OVERFLOW
+ * viewer → frame: RESPOREVIEW_INIT, RESPOREVIEW_APPLY_SCROLL,
+ *                 RESPOREVIEW_CONFIG, RESPOREVIEW_SHOW_OVERFLOW
  *
  * Every incoming message is authenticated: it must come from the top window
  * (the viewer) AND from the extension's own origin.
@@ -75,6 +82,17 @@ export default defineContentScript({
     let scrollFramePending = false;
     /** URL last reported via RESPOREVIEW_NAV — dedupes repeated detector fires. */
     let lastReportedUrl = window.location.href;
+
+    const overflowFinder = createOverflowFinder((result) => {
+      if (deviceId !== null) postToTop({ type: FRAME_OVERFLOW, deviceId, ...result });
+    });
+
+    function applySettings(settings: FrameSettings): void {
+      syncScroll = settings.syncScroll;
+      syncNav = settings.syncNav;
+      if (settings.findOverflow) overflowFinder.enable(settings.overlayScrollbars);
+      else overflowFinder.disable();
+    }
 
     function maxScrollX(): number {
       return Math.max(0, document.documentElement.scrollWidth - window.innerWidth);
@@ -201,16 +219,17 @@ export default defineContentScript({
       switch (data.type) {
         case FRAME_INIT:
           deviceId = data.deviceId;
-          syncScroll = data.syncScroll;
-          syncNav = data.syncNav;
+          applySettings(data);
           activate();
           return;
         case FRAME_CONFIG:
-          syncScroll = data.syncScroll;
-          syncNav = data.syncNav;
+          applySettings(data);
           return;
         case FRAME_APPLY_SCROLL:
           applyRemoteScroll(data.ratioX, data.ratioY);
+          return;
+        case FRAME_SHOW_OVERFLOW:
+          overflowFinder.reveal(data.index);
           return;
       }
     });
