@@ -18,6 +18,7 @@ export interface TopbarCallbacks {
   onToggleMobileUa(): void;
   onToggleOverflow(): void;
   onToggleBreakpoints(): void;
+  onToggleMobileChecks(): void;
   /** copyToClipboard is true for Shift+Click on the canvas capture button. */
   onCaptureCanvas(copyToClipboard: boolean): void;
   onOpenPresets(): void;
@@ -37,6 +38,7 @@ export interface Topbar {
   setMobileUa(active: boolean): void;
   setFindOverflow(active: boolean): void;
   setShowBreakpoints(active: boolean): void;
+  setMobileChecks(active: boolean): void;
   setCaptureBusy(busy: boolean): void;
   setUrl(url: string): void;
   setUrlError(message: string): void;
@@ -169,11 +171,17 @@ export function createTopbar(callbacks: TopbarCallbacks): Topbar {
     'Show the page’s breakpoints (B)',
     () => callbacks.onToggleBreakpoints(),
   );
+  const mobileChecksToggle = createToggleButton(
+    'mobile_checks',
+    'Check phones and tablets for mobile problems (M)',
+    () => callbacks.onToggleMobileChecks(),
+  );
   scrollSyncToggle.setActive(true);
   navSyncToggle.setActive(true);
   mobileUaToggle.setActive(false);
   overflowToggle.setActive(false);
   breakpointsToggle.setActive(false);
+  mobileChecksToggle.setActive(false);
 
   const addBtn = el('button', 'btn');
   addBtn.type = 'button';
@@ -216,6 +224,7 @@ export function createTopbar(callbacks: TopbarCallbacks): Topbar {
     mobileUaToggle.button,
     overflowToggle.button,
     breakpointsToggle.button,
+    mobileChecksToggle.button,
     addBtn,
     presetsBtn,
     helpBtn,
@@ -271,6 +280,7 @@ export function createTopbar(callbacks: TopbarCallbacks): Topbar {
     setMobileUa: mobileUaToggle.setActive,
     setFindOverflow: overflowToggle.setActive,
     setShowBreakpoints: breakpointsToggle.setActive,
+    setMobileChecks: mobileChecksToggle.setActive,
     setCaptureBusy: (busy: boolean) => {
       captureCanvasBtn.disabled = busy;
     },

@@ -12,6 +12,7 @@ describe('normalizeSettings', () => {
       mobileUa: false,
       findOverflow: false,
       showBreakpoints: false,
+      mobileChecks: false,
     });
     expect(normalizeSettings(undefined)).toEqual(normalizeSettings(null));
     expect(normalizeSettings('junk')).toEqual(normalizeSettings(null));
@@ -27,6 +28,7 @@ describe('normalizeSettings', () => {
       mobileUa: false,
       findOverflow: false,
       showBreakpoints: false,
+      mobileChecks: false,
     });
   });
 
@@ -37,6 +39,7 @@ describe('normalizeSettings', () => {
     expect(settings.mobileUa).toBe(true);
     expect(normalizeSettings({ findOverflow: true }).findOverflow).toBe(true);
     expect(normalizeSettings({ showBreakpoints: true }).showBreakpoints).toBe(true);
+    expect(normalizeSettings({ mobileChecks: true }).mobileChecks).toBe(true);
   });
 
   it('repairs corrupt values field by field', () => {

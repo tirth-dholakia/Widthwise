@@ -26,5 +26,6 @@ export function normalizeSettings(stored: unknown): ViewerSettings {
       typeof value.findOverflow === 'boolean' ? value.findOverflow : DEFAULT_SETTINGS.findOverflow,
     showBreakpoints:
       typeof value.showBreakpoints === 'boolean' ? value.showBreakpoints : DEFAULT_SETTINGS.showBreakpoints,
+    mobileChecks: typeof value.mobileChecks === 'boolean' ? value.mobileChecks : DEFAULT_SETTINGS.mobileChecks,
   };
 }

@@ -1,5 +1,6 @@
 import { defineContentScript } from '#imports';
 import { createBreakpointScanner } from '../src/frame/breakpoint-scanner';
+import { createMobileChecker } from '../src/frame/mobile-checker';
 import { createOverflowFinder, measureOverflow } from '../src/frame/overflow-finder';
 import { createPageCapture } from '../src/frame/page-capture';
 import {
@@ -11,10 +12,12 @@ import {
   FRAME_INIT,
   FRAME_MEASURE,
   FRAME_MEASURED,
+  FRAME_MOBILE,
   FRAME_NAV,
   FRAME_OVERFLOW,
   FRAME_READY,
   FRAME_SCROLL,
+  FRAME_SHOW_MOBILE,
   FRAME_SHOW_OVERFLOW,
   fromScrollRatio,
   isEchoSuppressed,
@@ -24,6 +27,7 @@ import {
   type FrameCaptureMessage,
   type FrameSettings,
 } from '../src/utils/sync';
+import type { MobileCheckMode } from '../src/utils/mobile-checks';
 
 /** Only http(s) link clicks are synced; javascript:, mailto:, tel:, data:, … are ignored. */
 const NAV_ALLOWED_SCHEME_RE = /^https?:/i;
@@ -55,7 +59,7 @@ function getNavigationApi(): NavigationLike | null {
 
 /**
  * Cross-frame sync engine (synchronized scrolling + navigation) and host of
- * the overflow finder and breakpoint scanner.
+ * the overflow finder, breakpoint scanner and mobile checks.
  *
  * Injected into EVERY frame of every page, but exits immediately unless it is
  * in an <iframe> embedded directly by the Widthwise viewer page. All communication is window.postMessage with the
@@ -63,10 +67,12 @@ function getNavigationApi(): NavigationLike | null {
  *
  * frame → viewer: WIDTHWISE_READY, WIDTHWISE_SCROLL, WIDTHWISE_NAV,
  *                 WIDTHWISE_OVERFLOW, WIDTHWISE_BREAKPOINTS,
- *                 WIDTHWISE_MEASURED, WIDTHWISE_CAPTURED
+ *                 WIDTHWISE_MEASURED, WIDTHWISE_CAPTURED,
+ *                 WIDTHWISE_MOBILE
  * viewer → frame: WIDTHWISE_INIT, WIDTHWISE_APPLY_SCROLL,
  *                 WIDTHWISE_CONFIG, WIDTHWISE_SHOW_OVERFLOW,
- *                 WIDTHWISE_MEASURE, WIDTHWISE_CAPTURE
+ *                 WIDTHWISE_MEASURE, WIDTHWISE_CAPTURE,
+ *                 WIDTHWISE_SHOW_MOBILE
  *
  * Every incoming message is authenticated: it must come from the top window
  * (the viewer) AND from the extension's own origin.
@@ -93,6 +99,7 @@ export default defineContentScript({
     let syncNav = false;
     let overlayScrollbars = false;
     let findOverflow = false;
+    let mobileMode: MobileCheckMode = 'off';
     let suppressScrollUntil = 0;
     let listenersActive = false;
     let scrollFramePending = false;
@@ -107,6 +114,10 @@ export default defineContentScript({
       if (deviceId !== null) postToTop({ type: FRAME_BREAKPOINTS, deviceId, ...result });
     });
 
+    const mobileChecker = createMobileChecker((issues) => {
+      if (deviceId !== null) postToTop({ type: FRAME_MOBILE, deviceId, issues });
+    });
+
     function applySettings(settings: FrameSettings): void {
       syncScroll = settings.syncScroll;
       syncNav = settings.syncNav;
@@ -116,6 +127,8 @@ export default defineContentScript({
       else overflowFinder.disable();
       if (settings.findBreakpoints) breakpointScanner.enable();
       else breakpointScanner.disable();
+      mobileMode = settings.mobileChecks;
+      mobileChecker.setMode(mobileMode);
     }
 
     /** Timers, not animation frames: those pause in frames scrolled out of view. */
@@ -135,9 +148,12 @@ export default defineContentScript({
       if (step === 'end') {
         pageCapture.end();
         if (findOverflow) overflowFinder.enable(overlayScrollbars);
+        mobileChecker.setMode(mobileMode);
         return;
       }
-      overflowFinder.disable(); // its outlines float over the page
+      // Outlines float over the page.
+      overflowFinder.disable();
+      mobileChecker.setMode('off');
       const result = step === 'start' ? await pageCapture.start(y) : await pageCapture.scrollTo(y, isFirst, isLast);
       if (deviceId !== null) postToTop({ type: FRAME_CAPTURED, deviceId, requestId, y: result });
     }
@@ -278,6 +294,9 @@ export default defineContentScript({
           return;
         case FRAME_SHOW_OVERFLOW:
           overflowFinder.reveal(data.index);
+          return;
+        case FRAME_SHOW_MOBILE:
+          mobileChecker.reveal(data.index);
           return;
         case FRAME_MEASURE:
           void measureAt(data.width, data.requestId);

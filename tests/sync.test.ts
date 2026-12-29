@@ -136,6 +136,18 @@ describe('isFrameSyncMessage', () => {
     expect(isViewerSyncMessage({ ...step, step: 'other' })).toBe(false);
   });
 
+  it('validates mobile check messages', () => {
+    const issue = { kind: 'tap-target', total: 1, items: [{ label: 'a', detail: '20×18px' }] };
+    const message = { type: 'WIDTHWISE_MOBILE', deviceId: 'd1', issues: [issue] };
+    expect(isFrameSyncMessage(message)).toBe(true);
+    expect(isFrameSyncMessage({ ...message, issues: [{ ...issue, kind: 'toString' }] })).toBe(false);
+    expect(isFrameSyncMessage({ ...message, issues: [{ ...issue, items: [{ label: 'x'.repeat(61), detail: '' }] }] })).toBe(false);
+    expect(isFrameSyncMessage({ ...message, issues: 'none' })).toBe(false);
+    expect(isViewerSyncMessage({ type: 'WIDTHWISE_SHOW_MOBILE', index: 0 })).toBe(true);
+    const config = { type: 'WIDTHWISE_CONFIG', syncScroll: true, syncNav: true, findOverflow: false, overlayScrollbars: true, findBreakpoints: false };
+    expect(isViewerSyncMessage({ ...config, mobileChecks: 'desktop' })).toBe(false);
+  });
+
   it('validates overflow results', () => {
     const message = { type: 'WIDTHWISE_OVERFLOW', deviceId: 'd1', pagePx: 9, total: 1, items: [{ label: 'a', px: 9 }] };
     expect(isFrameSyncMessage(message)).toBe(true);
@@ -157,11 +169,11 @@ describe('isFrameSyncMessage', () => {
 describe('isViewerSyncMessage', () => {
   it('accepts well-formed viewer messages', () => {
     expect(
-      isViewerSyncMessage({ type: 'WIDTHWISE_INIT', deviceId: 'd1', syncScroll: true, syncNav: false, findOverflow: false, overlayScrollbars: true, findBreakpoints: false }),
+      isViewerSyncMessage({ type: 'WIDTHWISE_INIT', deviceId: 'd1', syncScroll: true, syncNav: false, findOverflow: false, overlayScrollbars: true, findBreakpoints: false, mobileChecks: 'phone' }),
     ).toBe(true);
     expect(isViewerSyncMessage({ type: 'WIDTHWISE_APPLY_SCROLL', ratioX: 0.5, ratioY: 0.5 })).toBe(true);
     expect(
-      isViewerSyncMessage({ type: 'WIDTHWISE_CONFIG', syncScroll: true, syncNav: true, findOverflow: false, overlayScrollbars: true, findBreakpoints: false }),
+      isViewerSyncMessage({ type: 'WIDTHWISE_CONFIG', syncScroll: true, syncNav: true, findOverflow: false, overlayScrollbars: true, findBreakpoints: false, mobileChecks: 'phone' }),
     ).toBe(true);
     expect(isViewerSyncMessage({ type: 'WIDTHWISE_SHOW_OVERFLOW', index: 0 })).toBe(true);
   });
@@ -171,7 +183,7 @@ describe('isViewerSyncMessage', () => {
     expect(isViewerSyncMessage({ type: 'WIDTHWISE_INIT', deviceId: 'd1', syncScroll: true })).toBe(false);
     expect(isViewerSyncMessage({ type: 'WIDTHWISE_APPLY_SCROLL', ratioX: 0.5 })).toBe(false);
     expect(
-      isViewerSyncMessage({ type: 'WIDTHWISE_CONFIG', syncScroll: 'yes', syncNav: true, findOverflow: false, overlayScrollbars: true, findBreakpoints: false }),
+      isViewerSyncMessage({ type: 'WIDTHWISE_CONFIG', syncScroll: 'yes', syncNav: true, findOverflow: false, overlayScrollbars: true, findBreakpoints: false, mobileChecks: 'phone' }),
     ).toBe(false);
     expect(isViewerSyncMessage({ type: 'WIDTHWISE_CONFIG', syncScroll: true, syncNav: true })).toBe(false);
     expect(isViewerSyncMessage({ type: 'WIDTHWISE_SHOW_OVERFLOW', index: 'x' })).toBe(false);

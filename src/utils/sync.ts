@@ -8,6 +8,7 @@
  */
 
 import { isBreakpointReport, type BreakpointReport } from './breakpoints';
+import { isMobileCheckMode, isMobileIssueList, type MobileCheckMode, type MobileIssue } from './mobile-checks';
 import { isOverflowResult, MAX_LABEL_LENGTH, type OverflowResult } from './overflow';
 import type { SweepMeasurement } from './sweep';
 
@@ -24,6 +25,8 @@ export const FRAME_SHOW_OVERFLOW = 'WIDTHWISE_SHOW_OVERFLOW' as const;
 export const FRAME_BREAKPOINTS = 'WIDTHWISE_BREAKPOINTS' as const;
 export const FRAME_MEASURE = 'WIDTHWISE_MEASURE' as const;
 export const FRAME_MEASURED = 'WIDTHWISE_MEASURED' as const;
+export const FRAME_MOBILE = 'WIDTHWISE_MOBILE' as const;
+export const FRAME_SHOW_MOBILE = 'WIDTHWISE_SHOW_MOBILE' as const;
 export const FRAME_CAPTURE = 'WIDTHWISE_CAPTURE' as const;
 export const FRAME_CAPTURED = 'WIDTHWISE_CAPTURED' as const;
 
@@ -35,6 +38,7 @@ export interface FrameSettings {
   /** The emulated device draws scrollbars over the page (phones, tablets). */
   overlayScrollbars: boolean;
   findBreakpoints: boolean;
+  mobileChecks: MobileCheckMode;
 }
 
 /** frame → viewer: a device frame booted (initial load or bfcache restore). */
@@ -125,6 +129,19 @@ export interface FrameCapturedMessage {
   y: number;
 }
 
+/** frame → viewer: mobile check results; sent whenever they change. */
+export interface FrameMobileMessage {
+  type: typeof FRAME_MOBILE;
+  deviceId: string;
+  issues: MobileIssue[];
+}
+
+/** viewer → frame: scroll to an element from the last mobile check results. */
+export interface FrameShowMobileMessage {
+  type: typeof FRAME_SHOW_MOBILE;
+  index: number;
+}
+
 /** viewer → frame: scroll to an element from the last overflow results. */
 export interface FrameShowOverflowMessage {
   type: typeof FRAME_SHOW_OVERFLOW;
@@ -137,6 +154,7 @@ export type FrameSyncMessage =
   | FrameScrollMessage
   | FrameNavMessage
   | FrameOverflowMessage
+  | FrameMobileMessage
   | FrameBreakpointsMessage
   | FrameMeasuredMessage
   | FrameCapturedMessage;
@@ -146,6 +164,7 @@ export type ViewerSyncMessage =
   | FrameApplyScrollMessage
   | ViewerConfigMessage
   | FrameShowOverflowMessage
+  | FrameShowMobileMessage
   | FrameMeasureMessage
   | FrameCaptureMessage;
 
@@ -155,7 +174,8 @@ function hasFrameSettings(message: Record<string, unknown>): boolean {
     typeof message.syncNav === 'boolean' &&
     typeof message.findOverflow === 'boolean' &&
     typeof message.overlayScrollbars === 'boolean' &&
-    typeof message.findBreakpoints === 'boolean'
+    typeof message.findBreakpoints === 'boolean' &&
+    isMobileCheckMode(message.mobileChecks)
   );
 }
 
@@ -179,6 +199,8 @@ export function isFrameSyncMessage(value: unknown): value is FrameSyncMessage {
       );
     case FRAME_OVERFLOW:
       return typeof message.deviceId === 'string' && isOverflowResult(message);
+    case FRAME_MOBILE:
+      return typeof message.deviceId === 'string' && isMobileIssueList(message.issues);
     case FRAME_BREAKPOINTS:
       return typeof message.deviceId === 'string' && isBreakpointReport(message);
     case FRAME_MEASURED:
@@ -212,6 +234,7 @@ export function isViewerSyncMessage(value: unknown): value is ViewerSyncMessage 
     case FRAME_CONFIG:
       return hasFrameSettings(message);
     case FRAME_SHOW_OVERFLOW:
+    case FRAME_SHOW_MOBILE:
       return Number.isInteger(message.index);
     case FRAME_MEASURE:
       return Number.isInteger(message.requestId) && Number.isInteger(message.width);

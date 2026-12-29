@@ -19,6 +19,12 @@ const OWN_GLYPHS = {
     markup:
       '<path fill-rule="evenodd" d="M2 7h20v10H2V7Zm2 2v6h16V9h-2v3h-1.5V9h-3.75v4h-1.5V9H7.5v3H6V9H4Z"/>',
   },
+  /** A phone with a check mark. */
+  mobile_checks: {
+    viewBox: '0 0 24 24',
+    markup:
+      '<path fill-rule="evenodd" d="M5 1h14v22H5V1Zm2 3v15h10V4H7Zm3.9 11.3-3-3 1.3-1.3 1.7 1.7 3.9-3.9 1.3 1.3-5.2 5.2Z"/>',
+  },
   /** A page with an arrow running down it. */
   full_page: {
     viewBox: '0 0 24 24',

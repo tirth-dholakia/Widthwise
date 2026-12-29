@@ -3,6 +3,8 @@
  * src/frame/overflow-finder.ts; results travel to the viewer via utils/sync.
  */
 
+import type { ResultsContent, ResultsRow } from './results';
+
 /** Sub-pixel layout noise below this is not reported. */
 export const OVERFLOW_TOLERANCE_PX = 1;
 /** Elements outlined and listed per device; the total is still reported. */
@@ -68,6 +70,19 @@ export function summarizeOverflow(result: OverflowResult): string {
   const amount = `page is ${result.pagePx}px too wide`;
   if (result.total === 0) return `Cause not found, ${amount}`;
   return `${result.total} ${result.total === 1 ? 'overflow' : 'overflows'}, ${amount}`;
+}
+
+/** What a device card shows; null = the page has not reported yet. */
+export function overflowContent(result: OverflowResult | null): ResultsContent {
+  if (!result) return { summary: 'Waiting for the page…', tone: 'neutral', rows: [] };
+  const rows: ResultsRow[] = result.items.map(({ label, px }, revealIndex) => ({
+    type: 'item',
+    label,
+    detail: `+${px}px`,
+    revealIndex,
+  }));
+  if (result.total > result.items.length) rows.push({ type: 'more', count: result.total - result.items.length });
+  return { summary: summarizeOverflow(result), tone: result.pagePx > 0 ? 'error' : 'neutral', rows };
 }
 
 export function isOverflowResult(value: Record<string, unknown>): boolean {

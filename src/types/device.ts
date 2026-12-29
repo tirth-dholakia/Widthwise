@@ -32,6 +32,8 @@ export interface ViewerSettings {
   findOverflow: boolean;
   /** Show the bar with the page's own breakpoints. */
   showBreakpoints: boolean;
+  /** Check phones and tablets for problems a desktop preview hides. */
+  mobileChecks: boolean;
 }
 
 /** First-launch presets. */
@@ -50,4 +52,5 @@ export const DEFAULT_SETTINGS: ViewerSettings = {
   mobileUa: false,
   findOverflow: false,
   showBreakpoints: false,
+  mobileChecks: false,
 };

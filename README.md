@@ -8,6 +8,7 @@ See any webpage at **mobile, tablet and desktop sizes side by side** in one Chro
 - **Find sideways scrolling:** the elements that cause it are outlined and listed.
 - **Jump to breakpoints:** the page's own breakpoints are listed; one click shows the layout just before or after each.
 - **Sweep every width:** find the exact ranges where the page breaks, such as 611–742px, and what causes it.
+- **Check for phone problems:** a missing viewport tag, blocked zoom, tiny tap targets and more, which a desktop preview hides.
 - **Capture:** save or copy a PNG of one device, its full page, or the whole canvas.
 - **Your own sizes:** add, rotate, resize, import and export devices.
 
@@ -66,7 +67,7 @@ Widthwise is not in the Chrome Web Store, so you build it yourself. You need [No
   - Files exported under the project's old name (`resporeview.presets`) still import.
   - Strict import validation: exact types, whole pixels within 100–4096, known categories, ≤100 devices — the whole file is rejected with a specific message (including the offending device index) if anything is malformed.
   - The dialog offers file picking, a validation status line, and **Merge** (append non-duplicates; duplicates = same name case-insensitively + exact size) or **Replace** (overwrite the device list), both persisted and reflected live in the canvas.
-- **Keyboard shortcuts** (`src/utils/shortcuts.ts`): **Shift+S** canvas capture (download), **Shift+C** canvas to clipboard, **R** reload all, **F** fit zoom, **0** reset zoom, **L** row/wrap, **T** theme, **U** mobile UA, **S** sync scroll, **N** sync nav, **O** overflow finder, **B** breakpoints, **W** width sweep, **A** add device, **P** presets, **?** cheat sheet. Matching is pure and guarded: ignored while typing in inputs/textareas/selects/contenteditable, and when Ctrl/Alt/Meta is held (browser shortcuts win); plain shortcuts refuse Shift. A compact cheat-sheet dialog (`?` or the `keyboard` topbar button) lists everything; shortcuts are disabled while a capture runs or a dialog is open.
+- **Keyboard shortcuts** (`src/utils/shortcuts.ts`): **Shift+S** canvas capture (download), **Shift+C** canvas to clipboard, **R** reload all, **F** fit zoom, **0** reset zoom, **L** row/wrap, **T** theme, **U** mobile UA, **S** sync scroll, **N** sync nav, **O** overflow finder, **B** breakpoints, **W** width sweep, **M** mobile checks, **A** add device, **P** presets, **?** cheat sheet. Matching is pure and guarded: ignored while typing in inputs/textareas/selects/contenteditable, and when Ctrl/Alt/Meta is held (browser shortcuts win); plain shortcuts refuse Shift. A compact cheat-sheet dialog (`?` or the `keyboard` topbar button) lists everything; shortcuts are disabled while a capture runs or a dialog is open.
 - **Bundled icons.** Google Material Symbols Sharp SVGs are generated into `src/ui/icons.gen.ts` — no external font/CDN requests (MV3 compliant). All DOM is built with `createElement`/`textContent`; user-supplied URLs and names never touch `innerHTML`.
 
 ### Overflow finder
@@ -87,10 +88,24 @@ Widthwise is not in the Chrome Web Store, so you build it yourself. You need [No
 - **Scrollbars follow the device.** Sweeping a desktop device also reports `100vw` elements, which are wider than the page once a scrollbar takes space; phones and tablets do not.
 - It stops if the page reloads itself, and screenshots wait until it is done.
 
+### Mobile checks
+Toggle them in the top bar or press **M**. Each phone and tablet lists what it found; click an element to scroll to it. Desktop devices are not checked.
+
+| Check | Why |
+| --- | --- |
+| Viewport tag missing or fixed width | Phones then show a shrunken desktop page. The preview cannot show this itself, because frames ignore the tag. |
+| Zoom blocked, or limited below 200% | People who need larger text cannot zoom in (WCAG 1.4.4). |
+| Tap targets under 24×24px | Hard to hit (WCAG 2.5.8). As in the standard, small targets with enough space around them, links inside sentences and untouched browser checkboxes pass. |
+| Fields with text under 16px | iPhones zoom in when they are tapped. Checked on phones only. |
+| Text under 12px | A rule of thumb, so it counts as a hint. |
+
+- **Sites that serve phones a different page** may only be judged correctly with mobile user agent emulation (**U**) on.
+- **Limits.** Shadow DOM and content inside embedded frames are not checked. Outlines appear in normal screenshots, but not in full-page ones.
+
 ### Full-page screenshots
 - **The page button on each device** saves everything from top to bottom at 100% zoom, whatever the window size or zoom level; **Shift+Click** copies it instead. **Esc** stops.
 - The page fills the window while it is photographed. It is first scrolled through once, so lazy images load.
-- **No repeated headers.** Sticky elements stay where they belong in the page. Fixed ones appear once: at the top if they sit in the upper half of the screen, otherwise at the bottom. Overflow outlines are left out.
+- **No repeated headers.** Sticky elements stay where they belong in the page. Fixed ones appear once: at the top if they sit in the upper half of the screen, otherwise at the bottom. Outlines are left out.
 - **Limits.** Images end at 16,384 pixels, so very long pages are cut off with a warning. Pages that scroll inside an element instead of the window are captured as one screen.
 
 ## Development
@@ -119,10 +134,13 @@ npm run compile    # wxt prepare + tsc --noEmit
 | `src/utils/sync.ts` | Scroll ratio math, echo suppression, nav dedupe, message type guards (pure) |
 | `src/utils/overflow.ts` | Overflow measurements, labels, summaries, result validation (pure) |
 | `src/utils/breakpoints.ts` | Media query parsing, breakpoint collection and merging, fetch policy (pure) |
+| `src/utils/mobile-checks.ts` | Mobile check rules: viewport tag, tap target spacing, report validation (pure) |
 | `src/utils/sweep.ts` | Width sweep: sampling, edge search, overflow ranges (pure) |
 | `src/frame/page-capture.ts` | Full-page screenshots inside device frames: lazy loading, scrolling, floating elements |
 | `src/frame/breakpoint-scanner.ts` | Reads stylesheets inside device frames, rescans when they change |
-| `src/frame/overflow-finder.ts` | Overflow finder inside device frames: DOM scan, outlines, rescans |
+| `src/frame/page-marker.ts` | Shared by both finders below: outlines, rescans, reporting |
+| `src/frame/overflow-finder.ts` | Overflow finder inside device frames |
+| `src/frame/mobile-checker.ts` | Mobile checks inside phone and tablet frames |
 | `src/utils/screenshot.ts` | Crop rect math, canvas tile planning, screenshot filenames (pure) |
 | `src/utils/presets.ts` | Preset export envelope, strict import validation, merge logic (pure) |
 | `src/utils/shortcuts.ts` | Keyboard shortcut table, input-focus guards, matcher (pure) |
@@ -143,13 +161,15 @@ frame → viewer: WIDTHWISE_READY {url}          WIDTHWISE_SCROLL {deviceId, rat
                 WIDTHWISE_BREAKPOINTS {deviceId, breakpoints: [{width, count}], blockedSheets}
                 WIDTHWISE_MEASURED {deviceId, requestId, pagePx, cause}
                 WIDTHWISE_CAPTURED {deviceId, requestId, y}
+                WIDTHWISE_MOBILE {deviceId, issues: [{kind, total, items: [{label, detail}]}]}
 viewer → frame: WIDTHWISE_INIT {deviceId, ...settings}
                 WIDTHWISE_APPLY_SCROLL {ratioX, ratioY}
                 WIDTHWISE_CONFIG {...settings}
                 WIDTHWISE_SHOW_OVERFLOW {index}
                 WIDTHWISE_MEASURE {requestId, width}
                 WIDTHWISE_CAPTURE {requestId, step, y, isFirst, isLast}
-settings = {syncScroll, syncNav, findOverflow, overlayScrollbars, findBreakpoints}
+                WIDTHWISE_SHOW_MOBILE {index}
+settings = {syncScroll, syncNav, findOverflow, overlayScrollbars, findBreakpoints, mobileChecks}
 ```
 
 Every message is authenticated on both sides: frames only accept messages from `window.top` with the extension's own origin; the viewer only accepts messages whose `event.source` is one of its mounted iframe `contentWindow`s.

@@ -33,10 +33,12 @@ import {
   FRAME_INIT,
   FRAME_MEASURE,
   FRAME_MEASURED,
+  FRAME_MOBILE,
   FRAME_NAV,
   FRAME_OVERFLOW,
   FRAME_READY,
   FRAME_SCROLL,
+  FRAME_SHOW_MOBILE,
   FRAME_SHOW_OVERFLOW,
   type FrameCapturedMessage,
   type FrameMeasuredMessage,
@@ -161,6 +163,9 @@ function cardHandlers(device: DevicePreset): DeviceCardHandlers {
     onRevealOverflow(index) {
       card()?.postMessage({ type: FRAME_SHOW_OVERFLOW, index });
     },
+    onRevealMobileIssue(index) {
+      card()?.postMessage({ type: FRAME_SHOW_MOBILE, index });
+    },
     onFullPageScreenshot(copyToClipboard) {
       const current = cards.get(device.id);
       if (current) void capturePage(current, device, copyToClipboard ? 'clipboard' : 'download');
@@ -183,6 +188,7 @@ function addCard(device: DevicePreset): void {
   // background confirms this tab's DNR session rule.
   const card = createDeviceCard(device, settings.zoom, cardHandlers(device));
   card.setFindOverflow(settings.findOverflow);
+  card.setMobileChecks(settings.mobileChecks);
   cards.set(device.id, card);
   canvas?.append(card.el);
 }
@@ -456,6 +462,8 @@ function adoptSettledUrl(): void {
   if (all.every((card) => !card.isLoading() && card.getUrl() === url)) setCurrentUrl(url);
 }
 
+const MOBILE_CHECK_MODES = { mobile: 'phone', tablet: 'tablet', desktop: 'off' } as const;
+
 function frameSettings(device: DevicePreset): FrameSettings {
   return {
     syncScroll: settings.syncScroll,
@@ -463,6 +471,7 @@ function frameSettings(device: DevicePreset): FrameSettings {
     findOverflow: settings.findOverflow,
     overlayScrollbars: (device.category ?? 'desktop') !== 'desktop',
     findBreakpoints: settings.showBreakpoints,
+    mobileChecks: settings.mobileChecks ? MOBILE_CHECK_MODES[device.category ?? 'desktop'] : 'off',
   };
 }
 
@@ -528,6 +537,13 @@ function onFrameMessage(event: MessageEvent): void {
       const entry = findCardEntry(data.deviceId);
       if (!entry || !entry.card.hasSource(event.source)) return;
       entry.card.setOverflowResult({ pagePx: data.pagePx, total: data.total, items: data.items });
+      return;
+    }
+    case FRAME_MOBILE: {
+      if (!settings.mobileChecks) return;
+      const entry = findCardEntry(data.deviceId);
+      if (!entry || !entry.card.hasSource(event.source)) return;
+      entry.card.setMobileIssues(data.issues);
       return;
     }
     case FRAME_BREAKPOINTS: {
@@ -645,6 +661,17 @@ function applyBreakpointBar(): void {
   topbar?.setShowBreakpoints(settings.showBreakpoints);
   breakpointBar?.setVisible(settings.showBreakpoints);
   renderBreakpointBar();
+}
+
+function toggleMobileChecks(): void {
+  settings.mobileChecks = !settings.mobileChecks;
+  topbar?.setMobileChecks(settings.mobileChecks);
+  for (const card of cards.values()) card.setMobileChecks(settings.mobileChecks);
+  broadcastConfig();
+  persist(saveSettings(settings));
+  if (settings.mobileChecks && devices.every(({ category }) => (category ?? 'desktop') === 'desktop')) {
+    showToast('Mobile checks only run on phones and tablets. Add one to see results.', 5000);
+  }
 }
 
 function toggleBreakpoints(): void {
@@ -911,6 +938,9 @@ function onKeydown(event: KeyboardEvent): void {
     case 'toggle-sync-nav':
       toggleSyncNav();
       return;
+    case 'toggle-mobile-checks':
+      toggleMobileChecks();
+      return;
     case 'toggle-overflow':
       toggleFindOverflow();
       return;
@@ -951,6 +981,7 @@ function buildShell(): void {
     onToggleSyncNav: toggleSyncNav,
     onToggleMobileUa: toggleMobileUa,
     onToggleOverflow: toggleFindOverflow,
+    onToggleMobileChecks: toggleMobileChecks,
     onToggleBreakpoints: toggleBreakpoints,
     onCaptureCanvas: (copyToClipboard) => void captureCanvas(copyToClipboard ? 'clipboard' : 'download'),
     onOpenPresets: openPresets,
@@ -1001,6 +1032,7 @@ async function boot(): Promise<void> {
   topbar?.setSyncScroll(settings.syncScroll);
   topbar?.setSyncNav(settings.syncNav);
   topbar?.setMobileUa(settings.mobileUa);
+  topbar?.setMobileChecks(settings.mobileChecks);
   topbar?.setFindOverflow(settings.findOverflow);
   topbar?.setUrl(currentUrl);
   renderCards();

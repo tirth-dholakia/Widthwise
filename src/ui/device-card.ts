@@ -1,11 +1,12 @@
 import type { DeviceCategory, DevicePreset } from '../types/device';
-import type { OverflowResult } from '../utils/overflow';
+import { mobileContent, type MobileIssue } from '../utils/mobile-checks';
+import { overflowContent, type OverflowResult } from '../utils/overflow';
 import { computeClipBox } from '../utils/scaling';
 import { isFragmentNavigation, isWithinSettleWindow } from '../utils/sync';
 import type { CaptureStage } from './capture';
 import { el } from './dom';
 import { createIcon, type IconName } from './icons';
-import { createOverflowPanel } from './overflow-panel';
+import { createResultsPanel } from './results-panel';
 
 /**
  * Deliberately omits allow-top-navigation so page frame-busters cannot escape.
@@ -35,6 +36,8 @@ export interface DeviceCardHandlers {
   onRemove(): void;
   /** Scroll this device to an element listed in its overflow results. */
   onRevealOverflow(index: number): void;
+  /** Same, for an element listed in its mobile checks. */
+  onRevealMobileIssue(index: number): void;
 }
 
 export interface DeviceCard {
@@ -73,6 +76,9 @@ export interface DeviceCard {
   /** Show or hide the overflow results strip. */
   setFindOverflow(active: boolean): void;
   setOverflowResult(result: OverflowResult): void;
+  /** Show or hide the mobile checks strip; desktop devices never have one. */
+  setMobileChecks(active: boolean): void;
+  setMobileIssues(issues: MobileIssue[]): void;
 }
 
 /**
@@ -93,6 +99,7 @@ export function createDeviceCard(
   let loading = false;
   let viewerLoadedAt = Number.NEGATIVE_INFINITY;
   let findOverflow = false;
+  let mobileChecks = false;
 
   const card = el('article', 'card w-fit');
 
@@ -177,7 +184,8 @@ export function createDeviceCard(
   header.append(badge, nameInput, sizeWrap, rotateBtn, screenshotBtn, copyBtn, fullPageBtn, removeBtn);
 
   // ── Scaled viewport ───────────────────────────────────────────────────────
-  const overflowPanel = createOverflowPanel((index) => handlers.onRevealOverflow(index));
+  const overflowPanel = createResultsPanel('Overflow', (index) => handlers.onRevealOverflow(index));
+  const mobilePanel = createResultsPanel('Mobile checks', (index) => handlers.onRevealMobileIssue(index));
   const body = el('div', 'canvas-grid bg-zinc-100 p-3 dark:bg-zinc-950');
   const clip = el('div', 'overflow-hidden rounded-sm border border-zinc-400/60 dark:border-zinc-700');
   const frame = document.createElement('iframe');
@@ -192,7 +200,7 @@ export function createDeviceCard(
   );
   clip.append(placeholder);
   body.append(clip);
-  card.append(header, overflowPanel.el, body);
+  card.append(header, overflowPanel.el, mobilePanel.el, body);
 
   function layout(): void {
     const box = computeClipBox(device, currentZoom);
@@ -206,14 +214,20 @@ export function createDeviceCard(
     placeholder.style.height = `${box.height}px`;
   }
 
-  function renderOverflowPanel(): void {
+  function renderPanels(): void {
     overflowPanel.setVisible(findOverflow && currentUrl !== '');
+    mobilePanel.setVisible(mobileChecks && currentUrl !== '' && (device.category ?? 'desktop') !== 'desktop');
+  }
+
+  function clearResults(): void {
+    overflowPanel.setContent(overflowContent(null));
+    mobilePanel.setContent(mobileContent(null));
   }
 
   function navigate(url: string, forceLoad: boolean): void {
     const fragmentOnly = isFragmentNavigation(currentUrl, url);
     currentUrl = url;
-    renderOverflowPanel();
+    renderPanels();
     if (!url) {
       loading = false;
       frame.removeAttribute('src');
@@ -226,7 +240,7 @@ export function createDeviceCard(
     // the iframe is what forces a real load.
     if (fragmentOnly && forceLoad) frame.remove();
     loading = !fragmentOnly || forceLoad;
-    if (loading) overflowPanel.setResult(null);
+    if (loading) clearResults();
     frame.setAttribute('src', url);
     if (frame.parentElement !== clip) clip.append(frame);
   }
@@ -265,7 +279,7 @@ export function createDeviceCard(
       if (loading) viewerLoadedAt = now;
       loading = false;
       currentUrl = url;
-      overflowPanel.setResult(null); // a new document reports its own results
+      clearResults(); // a new document reports its own results
       return viewerInitiated;
     },
     noteNavigated(url, userInitiated, now) {
@@ -320,12 +334,20 @@ export function createDeviceCard(
       fullPageBtn.disabled = busy;
     },
     setFindOverflow(active) {
-      if (active && !findOverflow) overflowPanel.setResult(null);
+      if (active && !findOverflow) overflowPanel.setContent(overflowContent(null));
       findOverflow = active;
-      renderOverflowPanel();
+      renderPanels();
     },
     setOverflowResult(result) {
-      overflowPanel.setResult(result);
+      overflowPanel.setContent(overflowContent(result));
+    },
+    setMobileChecks(active) {
+      if (active && !mobileChecks) mobilePanel.setContent(mobileContent(null));
+      mobileChecks = active;
+      renderPanels();
+    },
+    setMobileIssues(issues) {
+      mobilePanel.setContent(mobileContent(issues));
     },
   };
 
@@ -333,6 +355,7 @@ export function createDeviceCard(
   header.insertBefore(reloadBtn, removeBtn);
 
   renderBadge(device.category ?? 'desktop');
+  clearResults();
   layout();
   return api;
 }
