@@ -23,7 +23,7 @@ Widthwise is not in the Chrome Web Store, so you load it into Chrome yourself.
 
 **To update,** replace the files in that folder with the new version, then click the reload icon on the Widthwise card in `chrome://extensions`.
 
-**Good to know:** to show sites that refuse to be embedded, Widthwise removes their framing and content security headers, only for pages inside its own tab. Use it for testing, not for everyday browsing.
+**Good to know:** to show sites that refuse to be embedded, Widthwise removes their framing and content security headers, only for pages inside its own tab. Use it for testing, not for everyday browsing. Your data stays in your browser: see the [privacy policy](PRIVACY.md).
 
 ### Build it yourself
 
@@ -60,7 +60,7 @@ Then follow steps 2 to 4, selecting the `.output/chrome-mv3` folder.
 ### Phase 3 — PNG screenshot capture
 - **Per-device capture** (`photo_camera` button on every card header): scrolls the device's iframe clip container into view, waits two rAF ticks, captures the visible tab via the background worker, crops exactly the rendered webpage viewport (card chrome excluded), and downloads `widthwise-<host>-<device>-<W>x<H>-<timestamp>.png`.
 - **Full-canvas capture** (`photo_camera` button in the topbar): plans ordered scroll stops over the scrollable canvas (`planCanvasTiles`), scrolls tile by tile, composites every visible crop at its content offset on an offscreen canvas at DPR scale, restores the original scroll position (even on failure), and downloads `widthwise-<host>-canvas-<timestamp>.png`.
-- **MV3-safe pixels only.** Cross-origin frames are captured with `browser.tabs.captureVisibleTab` from the background worker (sender-validated, `format: 'png'`) — no html2canvas/foreignObject, no `chrome.debugger`. Works with the existing `tabs` + `<all_urls>` permissions; downloads go through `canvas.toBlob('image/png')` + `<a download>` (no `downloads` permission).
+- **MV3-safe pixels only.** Cross-origin frames are captured with `browser.tabs.captureVisibleTab` from the background worker (sender-validated, `format: 'png'`) — no html2canvas/foreignObject, no `chrome.debugger`. Works with the existing `<all_urls>` host permission; downloads go through `canvas.toBlob('image/png')` + `<a download>` (no `downloads` permission).
 - **Quota-safe.** Chrome allows 2 captures/second, so multi-tile captures space calls ≥550 ms apart — a stitch is never rejected mid-way.
 - **HiDPI-accurate.** All crop rectangles are multiplied by `devicePixelRatio`, rounded, and clamped to the captured bitmap's real dimensions; the stitched canvas is built at DPR scale so output stays sharp.
 - **Feedback & safety.** Re-entrancy lock (one capture at a time), capture buttons disabled while running, and a flat bottom-right toast showing progress (`Capturing tile 2 of 4…`), warnings (canvas beyond the 25-tile cap → partial capture), errors, and the saved filename. The toast is hidden during each actual capture so it never bakes into the PNG.

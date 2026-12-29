@@ -78,7 +78,7 @@ function getNavigationApi(): NavigationLike | null {
  * (the viewer) AND from the extension's own origin.
  */
 export default defineContentScript({
-  matches: ['<all_urls>'],
+  matches: ['*://*/*'], // the viewer only previews http(s) pages
   allFrames: true,
   runAt: 'document_idle',
   main() {

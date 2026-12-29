@@ -5,9 +5,11 @@ export default defineConfig({
   manifest: {
     name: 'Widthwise',
     short_name: 'Widthwise',
-    description:
-      'Preview and test any webpage across mobile, tablet, and desktop breakpoints side-by-side in a single tab.',
-    version: '0.1.0',
+    description: 'See any webpage at mobile, tablet and desktop sizes side by side, and find what breaks.',
+    // The version comes from package.json.
+    homepage_url: 'https://github.com/tirth-dholakia/Widthwise',
+    // Element.checkVisibility() with all options, used by the mobile checks.
+    minimum_chrome_version: '121',
     icons: {
       16: '/icon/16.png',
       32: '/icon/32.png',
@@ -21,7 +23,9 @@ export default defineConfig({
         32: '/icon/32.png',
       },
     },
-    permissions: ['tabs', 'declarativeNetRequestWithHostAccess', 'storage'],
+    permissions: ['declarativeNetRequestWithHostAccess', 'storage'],
+    // Screenshots (tabs.captureVisibleTab) need exactly <all_urls>. It also covers
+    // reading a tab's address, so the "tabs" permission is not needed.
     host_permissions: ['<all_urls>'],
   },
   vite: () => ({

@@ -1,7 +1,7 @@
 {
   "name": "widthwise",
-  "version": "0.1.0",
-  "description": "Preview and test any webpage across mobile, tablet, and desktop breakpoints side-by-side in a single tab.",
+  "version": "0.1.1",
+  "description": "See any webpage at mobile, tablet and desktop sizes side by side, and find what breaks.",
   "license": "MIT",
   "private": true,
   "type": "module",

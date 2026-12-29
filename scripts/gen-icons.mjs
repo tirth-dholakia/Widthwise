@@ -64,27 +64,43 @@ const BG = [24, 24, 27]; // zinc-900
 const FG = [250, 250, 250]; // zinc-50
 const CORNER = 0.22;
 
-function renderIcon(size) {
+const SAMPLES = 4; // per axis, for smooth corners
+
+/** The tile fills the icon, except for a transparent margin and glow in the store size. */
+function renderIcon(size, margin = 0) {
   const rgba = Buffer.alloc(size * size * 4);
-  const radius = size * CORNER;
+  const tile = size - 2 * margin;
+  const radius = tile * CORNER;
+  /** Distance to the tile's rounded outline; negative inside. */
+  const distance = (x, y) => {
+    const dx = Math.abs(x - size / 2) - (tile / 2 - radius);
+    const dy = Math.abs(y - size / 2) - (tile / 2 - radius);
+    return Math.hypot(Math.max(dx, 0), Math.max(dy, 0)) + Math.min(Math.max(dx, dy), 0) - radius;
+  };
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
-      const dx = Math.min(x, size - 1 - x);
-      const dy = Math.min(y, size - 1 - y);
-      const inTile =
-        dx < radius && dy < radius
-          ? (radius - dx) ** 2 + (radius - dy) ** 2 <= radius ** 2
-          : true;
-      if (!inTile) continue;
-      const u = (x + 0.5) / size;
-      const v = (y + 0.5) / size;
-      const inBar = v >= BAR_Y0 && v <= BAR_Y1 && BARS.some((bar) => u >= bar.x0 && u <= bar.x1);
-      const [r, g, b] = inBar ? FG : BG;
+      let covered = 0;
+      let barred = 0;
+      for (let s = 0; s < SAMPLES ** 2; s++) {
+        const px = x + ((s % SAMPLES) + 0.5) / SAMPLES;
+        const py = y + (Math.floor(s / SAMPLES) + 0.5) / SAMPLES;
+        if (distance(px, py) > 0) continue;
+        covered++;
+        const u = (px - margin) / tile;
+        const v = (py - margin) / tile;
+        if (v >= BAR_Y0 && v <= BAR_Y1 && BARS.some((bar) => u >= bar.x0 && u <= bar.x1)) barred++;
+      }
+      const tileAlpha = covered / SAMPLES ** 2;
+      // A faint light glow keeps the dark tile visible on dark backgrounds.
+      const away = Math.max(0, distance(x + 0.5, y + 0.5));
+      const glow = margin > 0 ? 0.45 * Math.max(0, 1 - away / (margin / 3)) ** 2 : 0;
+      const alpha = tileAlpha + glow * (1 - tileAlpha);
       const i = (y * size + x) * 4;
-      rgba[i] = r;
-      rgba[i + 1] = g;
-      rgba[i + 2] = b;
-      rgba[i + 3] = 255;
+      for (let c = 0; c < 3; c++) {
+        const tileColor = covered > 0 ? BG[c] + (FG[c] - BG[c]) * (barred / covered) : 0;
+        rgba[i + c] = alpha > 0 ? Math.round((tileColor * tileAlpha + 255 * glow * (1 - tileAlpha)) / alpha) : 0;
+      }
+      rgba[i + 3] = Math.round(alpha * 255);
     }
   }
   return encodePng(size, size, rgba);
@@ -92,7 +108,9 @@ function renderIcon(size) {
 
 const outDir = path.resolve('public/icon');
 await mkdir(outDir, { recursive: true });
+// The Chrome Web Store wants 96px artwork in the 128px icon.
+const STORE_MARGIN = 16;
 for (const size of [16, 32, 48, 128]) {
-  await writeFile(path.join(outDir, `${size}.png`), renderIcon(size));
+  await writeFile(path.join(outDir, `${size}.png`), renderIcon(size, size === 128 ? STORE_MARGIN : 0));
   console.log(`wrote public/icon/${size}.png`);
 }
